@@ -39,3 +39,25 @@ jobs:
 
       - name: Validate change entries
         run: go run ./cmd/chagg check
+
+      - name: Upload staging changes to chagg service
+        if: github.event_name == 'push'
+        env:
+          CHAGG_API_KEY: ${{ secrets.CHAGG_API_KEY }}
+        # The chagg service is not part of the release: warn, never fail.
+        # (A step's own env isn't visible to its `if`, so the check lives here.)
+        run: |
+          if [ -z "$CHAGG_API_KEY" ]; then echo "CHAGG_API_KEY not set, skipping upload"; exit 0; fi
+          go run ./cmd/chagg generate --only-staging --format json > chagg-upload.json
+          HTTP_CODE=$(curl -sS -o chagg-response.json -w '%{http_code}' --max-time 60 \
+            -X POST \
+            -H 'Content-Type: application/json' \
+            -H "Authorization: Bearer $CHAGG_API_KEY" \
+            --data @chagg-upload.json \
+            https://api.chagg.dev/changelogs) || HTTP_CODE="000"
+          if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
+            echo "Uploaded changelog to https://api.chagg.dev"
+          else
+            echo "::warning title=chagg upload failed::Could not upload the changelog (HTTP $HTTP_CODE)."
+            cat chagg-response.json 2>/dev/null || true
+          fi
