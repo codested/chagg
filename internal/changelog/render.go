@@ -138,11 +138,16 @@ type jsonTypeGroup struct {
 }
 
 type jsonGroup struct {
-	Version   string          `json:"version"`
-	Title     string          `json:"title"`
-	Date      string          `json:"date,omitempty"`
-	IsStaging bool            `json:"isStaging"`
-	Types     []jsonTypeGroup `json:"types"`
+	Version   string `json:"version"`
+	Title     string `json:"title"`
+	Date      string `json:"date,omitempty"`
+	IsStaging bool   `json:"isStaging"`
+	// NextVersion is the bare SemVer `chagg release` would create for the
+	// staging group (e.g. "1.3.0"); NextTag is the full tag name. Only on
+	// the staging group, and only when there are staging changes.
+	NextVersion string          `json:"next_version,omitempty"`
+	NextTag     string          `json:"next_tag,omitempty"`
+	Types       []jsonTypeGroup `json:"types"`
 }
 
 // jsonBuildResult holds the output of buildJSONGroups: the version groups and
@@ -224,11 +229,13 @@ func buildJSONGroups(cl *ChangeLog, repoRoot string, baseDir string) jsonBuildRe
 		}
 
 		groups = append(groups, jsonGroup{
-			Version:   group.Version,
-			Title:     group.VersionTitle(),
-			Date:      group.FormattedDate(),
-			IsStaging: group.IsStaging(),
-			Types:     typeGroups,
+			Version:     group.Version,
+			Title:       group.VersionTitle(),
+			Date:        group.FormattedDate(),
+			IsStaging:   group.IsStaging(),
+			NextVersion: group.NextVersion,
+			NextTag:     group.NextTag,
+			Types:       typeGroups,
 		})
 	}
 	return jsonBuildResult{Groups: groups, Resources: allResources}

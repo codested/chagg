@@ -141,6 +141,7 @@ func releaseAction(_ context.Context, cmd *cli.Command) error {
 		if parseErr != nil {
 			return parseErr
 		}
+		withVPrefix = explicitVersionVPrefix(withVPrefix, latestTag, hasStableTag)
 	} else if !hasStableTag {
 		enteredVersion, promptErr := promptFirstVersion(os.Stdin, os.Stdout, isInteractiveStdin())
 		if promptErr != nil {
@@ -154,19 +155,12 @@ func releaseAction(_ context.Context, cmd *cli.Command) error {
 		nextVersion = parsedVersion
 		withVPrefix = hasVP
 	} else {
-		withVPrefix = latestTag.HasVPrefix
-		bump := detectBumpLevel(staging.Groups[0], module.Types)
-		nextVersion = semver.Bump(latestTag.Version, bump)
+		nextVersion, withVPrefix, _ = nextStagingVersion(module, tags, cl)
 	}
 
-	// Apply release.v-prefix policy override.
-	switch module.Release.VPrefix {
-	case "always":
-		withVPrefix = true
-	case "never":
-		withVPrefix = false
-		// "auto": keep the value already determined from tag history / user input
-	}
+	// Apply release.v-prefix policy override ("auto" keeps the value from tag
+	// history or user input).
+	withVPrefix = applyVPrefixPolicy(module.Release.VPrefix, withVPrefix)
 
 	if preReleaseLabel != "" {
 		nextVersion = semver.NextPreReleaseLabelVersion(nextVersion, preReleaseLabel, tags)
@@ -449,6 +443,17 @@ func ensureCleanWorkingTree(repoRoot string) error {
 	}
 
 	return nil
+}
+
+// explicitVersionVPrefix decides the v-prefix for an explicit version under
+// the "auto" policy: a version typed with a "v" keeps it; a bare version
+// follows the latest stable tag, so `chagg release 1.4.0` in a repository
+// tagged v1.3.0 creates v1.4.0 (as `chagg release` without a version would).
+func explicitVersionVPrefix(typedWithV bool, latest semver.Tag, hasLatest bool) bool {
+	if typedWithV || !hasLatest {
+		return typedWithV
+	}
+	return latest.HasVPrefix
 }
 
 // parseExplicitVersion parses a user-supplied version string and returns

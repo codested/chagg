@@ -100,6 +100,13 @@ type VersionGroup struct {
 	Version    string      // "staging" or a version tag/release name
 	Tag        *semver.Tag // nil for staging and pinned-but-untagged versions
 	TypeGroups []TypeGroup
+
+	// NextVersion and NextTag are set on the staging group when the caller
+	// computed the version `chagg release` would create: the bare SemVer
+	// (e.g. 1.3.0) and the full tag name with module prefix and v-prefix
+	// (e.g. v1.3.0). Empty otherwise.
+	NextVersion string
+	NextTag     string
 }
 
 // IsStaging reports whether this group contains unreleased changes.

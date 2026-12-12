@@ -76,11 +76,16 @@ All commands support `--format json` for machine-readable output. JSON includes 
 ```bash
 chagg generate --format json | jq '.groups[].types[].entries[].preview'
 chagg log --format json | jq '.next_tag'
+chagg generate --format json | jq '.groups[] | select(.isStaging) | .next_version'
 chagg check --format json | jq '.summary'
 chagg config --format json | jq '.git_write'
 VERSION=$(chagg release --dry-run --version-only)
 echo "Long description" | chagg add feat__foo --body - --bump minor
 ```
+
+In `chagg generate --format json`, the staging group carries `next_version` (bare SemVer, e.g. `1.4.0`) and `next_tag` (the tag `chagg release` would create, with module tag prefix and `v` if the repository uses it). Both follow the same rules as `chagg release`: the highest bump of the staging entries (an entry's `bump` first, then its type's default) applied to the latest stable tag, `0.1.0` without tags, and `release.v-prefix`.
+
+To release a version you chose yourself, pass it to `chagg release`: `chagg release 1.4.0 --push`. With `release.v-prefix: auto`, a version given without `v` follows the latest stable tag, so in a repository tagged `v1.3.0` this creates `v1.4.0`.
 
 Use `-q` / `--quiet` to suppress informational messages in scripts.
 
