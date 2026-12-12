@@ -137,14 +137,8 @@ func computeVersionHints(module changeentry.ModuleConfig, tags []semver.Tag, cl 
 	}
 
 	nextText := "none (no staging changes)"
-	staging := changelog.StagingOnly(cl)
-	if len(staging.Groups) > 0 && staging.Groups[0].TotalEntries() > 0 {
-		if !hasLatest {
-			nextText = module.TagPrefix + "0.1.0"
-		} else {
-			next := semver.Bump(latestTag.Version, detectBumpLevel(staging.Groups[0], module.Types))
-			nextText = module.TagPrefix + next.String(latestTag.HasVPrefix)
-		}
+	if next, withVPrefix, ok := nextStagingVersion(module, tags, cl); ok {
+		nextText = module.TagPrefix + next.String(withVPrefix)
 	}
 
 	return latestText, nextText

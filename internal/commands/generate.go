@@ -113,10 +113,45 @@ func generateAction(_ context.Context, cmd *cli.Command) error {
 	case "markdown":
 		return changelog.RenderMarkdown(cl, cwd, os.Stdout)
 	case "json":
+		if err := annotateGenerateStaging(cl, repoRoot, module, filter); err != nil {
+			return err
+		}
 		return changelog.RenderJSON(cl, repoRoot, cwd, os.Stdout)
 	default:
 		return changeentry.NewValidationError("format", fmt.Sprintf("unsupported format %q (use markdown or json)", cmd.String("format")))
 	}
+}
+
+// annotateGenerateStaging adds the next release version to the staging group
+// of cl (next_version / next_tag in the JSON output), so consumers such as
+// chagg-service can offer it without repeating the version rules. The
+// version is computed from all staging changes, even when filters are set.
+func annotateGenerateStaging(cl *changelog.ChangeLog, repoRoot string, module changeentry.ModuleConfig, filter changelog.FilterOptions) error {
+	hasStaging := false
+	for _, g := range cl.Groups {
+		if g.IsStaging() && g.TotalEntries() > 0 {
+			hasStaging = true
+		}
+	}
+	if !hasStaging {
+		return nil
+	}
+
+	tags, err := gitutil.ListSemVerTags(repoRoot, module.TagPrefix)
+	if err != nil {
+		return err
+	}
+
+	full := cl
+	if filter != (changelog.FilterOptions{}) {
+		full, err = changelog.LoadChangeLog(repoRoot, module, changelog.FilterOptions{})
+		if err != nil {
+			return err
+		}
+	}
+
+	annotateStagingVersion(cl, full, module, tags)
+	return nil
 }
 
 func validateGenerateFlags(cmd *cli.Command) error {
