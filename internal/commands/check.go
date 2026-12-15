@@ -88,10 +88,9 @@ func checkAll(cwd, repoRoot, format string) error {
 		return nil
 	}
 
-	// Load version info for all files (best-effort).
 	versionByPath, err := loadVersionsForResults(repoRoot, results)
 	if err != nil {
-		versionByPath = map[string]string{}
+		return err
 	}
 
 	sort.SliceStable(results, func(i, j int) bool {
@@ -195,7 +194,10 @@ func checkFiles(patterns []string, repoRoot string, hasGit bool, format string) 
 		if hasGit {
 			tags, tagsErr := gitutil.ListSemVerTags(repoRoot, module.TagPrefix)
 			if tagsErr == nil {
-				meta, addedOk := gitutil.FileAddedMeta(repoRoot, absPath)
+				meta, addedOk, addedErr := gitutil.FileAddedMeta(repoRoot, absPath)
+				if addedErr != nil {
+					return addedErr
+				}
 				version = changelog.ResolveVersion(entry, meta.AddedAt, addedOk, tags)
 			}
 		}
@@ -332,7 +334,10 @@ func loadVersionsForResults(repoRoot string, results []changeentry.CheckResult) 
 	for i, r := range results {
 		paths[i] = r.Path
 	}
-	added := gitutil.FileAddedMetaMany(repoRoot, paths)
+	added, err := gitutil.FileAddedMetaMany(repoRoot, paths)
+	if err != nil {
+		return nil, err
+	}
 
 	versionByPath := map[string]string{}
 	for key, moduleResults := range moduleMap {

@@ -69,9 +69,9 @@ func (h *history) commit() string {
 // expect checks that path was first added as name, by the commit hash on day.
 func (h *history) expect(path, hash, name string, day int) {
 	h.t.Helper()
-	got, ok := FileAddedMeta(h.root, filepath.Join(h.root, path))
+	got, ok, err := FileAddedMeta(h.root, filepath.Join(h.root, path))
 	if !ok {
-		h.t.Fatalf("%s: no history", path)
+		h.t.Fatalf("%s: no history (error: %v)", path, err)
 	}
 	if got.AddedCommitHash != hash || got.OriginalFilename != name || got.AddedAt.Day() != day {
 		h.t.Fatalf("%s: added as %s on day %d in %s, want %s on day %d in %s", path,
@@ -95,10 +95,10 @@ func TestFileAddedMeta_FollowsMoves(t *testing.T) {
 	h.commit()
 	h.expect(".changes/archive/1/fix__a.md", added, "fix__a.md", 1)
 
-	// Another name, unchanged text.
+	// Another name is another entry, also with the same text.
 	h.move(".changes/archive/1/fix__a.md", ".changes/archive/1/fix__öä.md")
-	h.commit()
-	h.expect(".changes/archive/1/fix__öä.md", added, "fix__a.md", 1)
+	renamed := h.commit()
+	h.expect(".changes/archive/1/fix__öä.md", renamed, "fix__öä.md", 4)
 }
 
 func TestFileAddedMeta_NameUsedAgainAfterAMove(t *testing.T) {
@@ -112,7 +112,7 @@ func TestFileAddedMeta_NameUsedAgainAfterAMove(t *testing.T) {
 
 	h.expect(".changes/1.0.0/fix__a.md", first, "fix__a.md", 1)
 	h.expect(".changes/fix__a.md", second, "fix__a.md", 3)
-	if got := FileAddedMetaMany(h.root, []string{
+	if got, _ := FileAddedMetaMany(h.root, []string{
 		filepath.Join(h.root, ".changes/fix__a.md"), filepath.Join(h.root, ".changes/1.0.0/fix__a.md"),
 	}); got[filepath.Join(h.root, ".changes/fix__a.md")].AddedCommitHash != second ||
 		got[filepath.Join(h.root, ".changes/1.0.0/fix__a.md")].AddedCommitHash != first {
@@ -167,7 +167,123 @@ func TestFileAddedMeta_Untracked(t *testing.T) {
 	h := newHistory(t)
 	h.commit()
 	h.write(".changes/fix__a.md", longEntry)
-	if _, ok := FileAddedMeta(h.root, filepath.Join(h.root, ".changes/fix__a.md")); ok {
-		t.Fatal("an untracked file has no history")
+	if _, ok, err := FileAddedMeta(h.root, filepath.Join(h.root, ".changes/fix__a.md")); ok || err != nil {
+		t.Fatalf("an untracked file has no history: %v, %v", ok, err)
 	}
+}
+
+func TestFileAddedMeta_NoCommitsYet(t *testing.T) {
+	h := newHistory(t)
+	h.write(".changes/fix__a.md", longEntry)
+	if _, ok, err := FileAddedMeta(h.root, filepath.Join(h.root, ".changes/fix__a.md")); ok || err != nil {
+		t.Fatalf("a repository without commits has no history: %v, %v", ok, err)
+	}
+}
+
+func TestFileAddedMeta_BrokenHistoryIsAnError(t *testing.T) {
+	h := newHistory(t)
+	h.write(".changes/fix__a.md", longEntry)
+	h.commit()
+	h.write("other.txt", "x")
+	h.commit()
+	parent := h.git("rev-parse", "HEAD^")
+	if err := os.Remove(filepath.Join(h.root, ".git/objects", parent[:2], parent[2:])); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := FileAddedMeta(h.root, filepath.Join(h.root, ".changes/fix__a.md")); err == nil {
+		t.Fatal("want an error: the entry would count as unreleased")
+	}
+}
+
+// The same entry on a release branch and, later, cherry-picked to main counts
+// from the release branch on.
+func TestFileAddedMeta_CherryPickedHotfix(t *testing.T) {
+	h := newHistory(t)
+	h.commit()
+	h.git("switch", "-q", "-c", "release")
+	h.write(".changes/fix__a.md", longEntry)
+	released := h.commit()
+	h.write(".changes/fix__b.md", "Only on the branch\n")
+	h.commit()
+	h.git("switch", "-q", "main")
+	h.day++
+	h.git("cherry-pick", released)
+	// The author date stays, the commit is another one.
+	h.git("commit", "-q", "--amend", "--no-edit", "--reset-author")
+	h.day++
+	h.git("merge", "-q", "--no-edit", "release")
+	h.expect(".changes/fix__a.md", released, "fix__a.md", 2)
+}
+
+// Monthly entries with the same text are different entries.
+func TestFileAddedMeta_SameTextOtherNameIsNew(t *testing.T) {
+	h := newHistory(t)
+	h.write(".changes/chore__deps-jan.md", longEntry)
+	h.commit()
+	h.git("rm", "-q", ".changes/chore__deps-jan.md")
+	h.write(".changes/chore__deps-feb.md", longEntry)
+	added := h.commit()
+	h.expect(".changes/chore__deps-feb.md", added, "chore__deps-feb.md", 2)
+}
+
+func TestFileAddedMeta_UnusualNames(t *testing.T) {
+	names := []string{`fix__"quoted".md`, `fix__back\slash.md`, "fix__tab\there.md", "fix__new\nline.md", "fix__a\u0308.md", "fix__\u00e4\u00f6.md"}
+	h := newHistory(t)
+	for _, name := range names {
+		h.write(".changes/"+name, "Entry "+name+"\n")
+	}
+	added := h.commit()
+	h.day = 1
+	h.commit()
+	for _, name := range names {
+		got, ok, err := FileAddedMeta(h.root, filepath.Join(h.root, ".changes", name))
+		if !ok || got.AddedCommitHash != added {
+			t.Errorf("%q: %+v, %v, %v", name, got, ok, err)
+		}
+	}
+}
+
+func TestFileAddedMeta_MovedAndNameUsedAgainInOneCommit(t *testing.T) {
+	h := newHistory(t)
+	h.write(".changes/fix__a.md", longEntry)
+	first := h.commit()
+	h.move(".changes/fix__a.md", ".changes/1.0.0/fix__a.md")
+	h.write(".changes/fix__a.md", "Something else entirely\n")
+	second := h.commit()
+	h.expect(".changes/1.0.0/fix__a.md", first, "fix__a.md", 1)
+	h.expect(".changes/fix__a.md", second, "fix__a.md", 2)
+}
+
+func TestFileAddedMeta_SameEntryInSeveralModules(t *testing.T) {
+	h := newHistory(t)
+	for _, m := range []string{"a", "b", "c", "d"} {
+		h.write(m+"/.changes/fix__x.md", longEntry)
+	}
+	first := h.commit()
+	h.git("rm", "-q", "a/.changes/fix__x.md", "d/.changes/fix__x.md")
+	h.move("b/.changes/fix__x.md", "b/.changes/1.0.0/fix__x.md")
+	h.move("c/.changes/fix__x.md", "c/.changes/1.0.0/fix__x.md")
+	h.commit()
+	h.expect("b/.changes/1.0.0/fix__x.md", first, "fix__x.md", 1)
+	h.expect("c/.changes/1.0.0/fix__x.md", first, "fix__x.md", 1)
+}
+
+func TestFileAddedMeta_OldModulePathUsedAgain(t *testing.T) {
+	h := newHistory(t)
+	h.write("a/.changes/fix__x.md", longEntry)
+	first := h.commit()
+	h.write("a/.changes/1.0.0/fix__y.md", "Filed\n")
+	h.write("b/.changes/fix__y.md", "Filed\n")
+	filed := h.commit()
+	h.git("mv", "a", "apps-a")
+	h.commit()
+	h.move("apps-a", "apps/a") // and again
+	h.move("b", "apps/b")
+	h.commit()
+	h.write("a/.changes/fix__x.md", "A new module where the old one was\n")
+	h.commit()
+
+	h.expect("apps/a/.changes/fix__x.md", first, "fix__x.md", 1)
+	h.expect("apps/a/.changes/1.0.0/fix__y.md", filed, "fix__y.md", 2)
+	h.expect("apps/b/.changes/fix__y.md", filed, "fix__y.md", 2)
 }

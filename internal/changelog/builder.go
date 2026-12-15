@@ -160,7 +160,10 @@ func loadEntries(repoRoot string, module changeentry.ModuleConfig, tags []semver
 	for i, p := range parsed {
 		validPaths[i] = p.path
 	}
-	batchMeta := gitutil.FileAddedMetaMany(repoRoot, validPaths)
+	batchMeta, err := gitutil.FileAddedMetaMany(repoRoot, validPaths)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	entries := make([]EntryWithMeta, 0, len(parsed))
 	for _, p := range parsed {
