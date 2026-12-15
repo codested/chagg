@@ -307,6 +307,19 @@ func TestFileAddedMeta_ModulesRenamedTogether(t *testing.T) {
 	h.expect("web/.changes/feature__init.md", web, "feature__init.md", 2)
 }
 
+func TestFileAddedMeta_ModulesWithTheSameFirstEntryMovedTogether(t *testing.T) {
+	h := newHistory(t)
+	h.write("a/.changes/feature__initial-release.md", "First release\n")
+	a := h.commit()
+	h.write("b/.changes/feature__initial-release.md", "First release\n")
+	b := h.commit()
+	h.move("a", "packages/a")
+	h.move("b", "packages/b")
+	h.commit()
+	h.expect("packages/a/.changes/feature__initial-release.md", a, "feature__initial-release.md", 1)
+	h.expect("packages/b/.changes/feature__initial-release.md", b, "feature__initial-release.md", 2)
+}
+
 func TestFileAddedMeta_OtherModuleInPlaceOfADeletedOne(t *testing.T) {
 	h := newHistory(t)
 	h.write("legacy/.changes/feature__init.md", "The old app\n\nIt works.\n")

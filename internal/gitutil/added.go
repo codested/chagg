@@ -223,8 +223,8 @@ func (h *addedHistory) traceMovedDirs(files []string) error {
 }
 
 // movedDir returns where the files of the .changes directory dir, which the
-// commit created, were before it: nothing unless exactly one module that is
-// gone after the commit has the most unchanged files in common with it.
+// commit created, were before it: nothing unless one module that is gone after
+// the commit has the most unchanged files in common with it.
 func (h *addedHistory) movedDir(hash, dir string) (map[string]string, error) {
 	raw, err := RunGit(h.root, "diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--no-renames", "--no-relative",
 		"--no-commit-id", hash, "--", ":(top,glob)**/.changes/**")
@@ -255,9 +255,12 @@ func (h *addedHistory) movedDir(hash, dir string) (map[string]string, error) {
 				same++
 			}
 		}
-		if same > most {
+		// Modules may start with the same entry; then their names decide.
+		switch order := cmp.Or(cmp.Compare(same, most), cmp.Compare(commonEnd(dir, from), commonEnd(dir, best))); {
+		case same == 0:
+		case order > 0:
 			best, most, tie = from, same, false
-		} else if same == most {
+		case order == 0:
 			tie = true
 		}
 	}
@@ -341,9 +344,11 @@ func (h *addedHistory) catFile(mode string, objects []string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", "cat-file", mode)
 	cmd.Dir = h.root
 	cmd.Stdin = strings.NewReader(strings.Join(objects, "\n") + "\n")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("git cat-file: %w", err)
+		return "", fmt.Errorf("git cat-file: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	return string(out), nil
 }
