@@ -195,8 +195,8 @@ func checkFiles(patterns []string, repoRoot string, hasGit bool, format string) 
 		if hasGit {
 			tags, tagsErr := gitutil.ListSemVerTags(repoRoot, module.TagPrefix)
 			if tagsErr == nil {
-				addedAt, _, _, addedOk := gitutil.FileAddedMeta(repoRoot, absPath)
-				version = changelog.ResolveVersion(entry, addedAt, addedOk, tags)
+				meta, addedOk := gitutil.FileAddedMeta(repoRoot, absPath)
+				version = changelog.ResolveVersion(entry, meta.AddedAt, addedOk, tags)
 			}
 		}
 
@@ -328,6 +328,12 @@ func loadVersionsForResults(repoRoot string, results []changeentry.CheckResult) 
 		moduleMap[key] = append(moduleMap[key], r)
 	}
 
+	paths := make([]string, len(results))
+	for i, r := range results {
+		paths[i] = r.Path
+	}
+	added := gitutil.FileAddedMetaMany(repoRoot, paths)
+
 	versionByPath := map[string]string{}
 	for key, moduleResults := range moduleMap {
 		tags, err := gitutil.ListSemVerTags(repoRoot, key.tagPrefix)
@@ -346,8 +352,8 @@ func loadVersionsForResults(repoRoot string, results []changeentry.CheckResult) 
 			if len(errs) > 0 {
 				continue
 			}
-			addedAt, _, _, addedOk := gitutil.FileAddedMeta(repoRoot, result.Path)
-			versionByPath[result.Path] = changelog.ResolveVersion(entry, addedAt, addedOk, tags)
+			meta, addedOk := added[result.Path]
+			versionByPath[result.Path] = changelog.ResolveVersion(entry, meta.AddedAt, addedOk, tags)
 		}
 	}
 

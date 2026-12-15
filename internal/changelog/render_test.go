@@ -50,6 +50,18 @@ func TestRenderMarkdownOmitsDateAndIncludesIndentedFullBody(t *testing.T) {
 	}
 }
 
+func TestRenderBulletEntryNamesComponentsAndAudiences(t *testing.T) {
+	entry := EntryWithMeta{Entry: changeentry.Entry{
+		Body:      "Faster start",
+		Component: []string{"api", "web"},
+		Audience:  []string{"players", "admins"},
+	}}
+	want := "- Faster start *(api, web)* *(for: players, admins)*"
+	if got := renderBulletEntry(entry, ""); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
 func TestBodyBulletLinesTrimsAndRemovesBlankLines(t *testing.T) {
 	lines := bodyBulletLines("\n  Line one\n\n  \nLine two  \n")
 	if len(lines) != 2 {

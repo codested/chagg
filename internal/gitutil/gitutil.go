@@ -158,181 +158,134 @@ func HasAbbreviatedVersionTags(repoRoot, tagPrefix string) (bool, error) {
 	return false, nil
 }
 
-// FileAddedAt returns the author date of the commit that first introduced the
-// file at path in the repository at repoRoot.  The path may be absolute; it is
-// made relative to repoRoot before being passed to git so that --follow works
-// correctly.  The second return value is false when the file has no recorded
-// git history (untracked, or git unavailable).
-func FileAddedAt(repoRoot, path string) (time.Time, bool) {
-	addedAt, _, _, hasGit := FileAddedMeta(repoRoot, path)
-	return addedAt, hasGit
-}
-
-// FileAddedMeta returns metadata for the commit that first introduced path,
-// following renames to preserve original attribution.
-func FileAddedMeta(repoRoot, path string) (time.Time, string, string, bool) {
-	relPath, relErr := filepath.Rel(repoRoot, path)
-	if relErr != nil {
-		relPath = path
-	}
-	slog.Debug("resolving file add metadata", "path", relPath)
-
-	// --diff-filter=A   : only commits where the file was *added*
-	// --follow           : follow renames back to the original creation
-	// Newest commit first; we want the last line (the original add).
-	raw, err := RunGit(repoRoot,
-		"log", "--diff-filter=A", "--follow", "--format=__CHAGG_ADD__%aI|%H", "--name-only", "--", relPath)
-	if err != nil {
-		return time.Time{}, "", "", false
-	}
-
-	lines := SplitLines(strings.TrimSpace(raw))
-	if len(lines) == 0 {
-		return time.Time{}, "", "", false
-	}
-
-	var currentTime time.Time
-	var currentHash string
-	oldestTime := time.Time{}
-	oldestHash := ""
-	oldestFile := ""
-
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-
-		if strings.HasPrefix(line, "__CHAGG_ADD__") {
-			payload := strings.TrimPrefix(line, "__CHAGG_ADD__")
-			parts := strings.SplitN(payload, "|", 2)
-			if len(parts) != 2 {
-				currentTime = time.Time{}
-				currentHash = ""
-				continue
-			}
-
-			t, parseErr := time.Parse(time.RFC3339, strings.TrimSpace(parts[0]))
-			if parseErr != nil {
-				currentTime = time.Time{}
-				currentHash = ""
-				continue
-			}
-
-			currentTime = t
-			currentHash = strings.TrimSpace(parts[1])
-			continue
-		}
-
-		if currentTime.IsZero() {
-			continue
-		}
-
-		oldestTime = currentTime
-		oldestHash = currentHash
-		oldestFile = filepath.Base(strings.TrimSpace(filepath.FromSlash(line)))
-	}
-
-	if oldestTime.IsZero() {
-		return time.Time{}, "", "", false
-	}
-
-	return oldestTime, oldestHash, oldestFile, true
-}
-
-// FileAddedMeta holds the metadata returned by FileAddedMetaMany for a single file.
+// FileMetaResult is the commit that first added a file, also when the file was
+// moved since.
 type FileMetaResult struct {
 	AddedAt          time.Time
 	AddedCommitHash  string
 	OriginalFilename string
 }
 
-// FileAddedMetaMany returns add metadata for multiple files using a single
-// git log call. This avoids the O(N) subprocess overhead of calling
-// FileAddedMeta per file. Paths may be absolute; the returned map key is
-// the original path. Files missing from the result (e.g. untracked or
-// renamed) should fall back to per-file FileAddedMeta for --follow semantics.
+// FileAddedMeta is FileAddedMetaMany for one file. The second return value is
+// false when the file has no recorded git history (untracked, or git
+// unavailable).
+func FileAddedMeta(repoRoot, path string) (FileMetaResult, bool) {
+	meta, ok := FileAddedMetaMany(repoRoot, []string{path})[path]
+	return meta, ok
+}
+
+const addMarker = "__CHAGG_ADD__"
+
+// FileAddedMetaMany returns, for each of the change entries at paths, the
+// commit that first added it. It follows moves (see isSameEntry), so an entry
+// filed into another folder keeps its release and its ID. Paths may be
+// absolute; the returned map is keyed by them. Files without git history are
+// missing from it. It runs git once, however many paths there are.
 func FileAddedMetaMany(repoRoot string, paths []string) map[string]FileMetaResult {
-	if len(paths) == 0 {
-		return map[string]FileMetaResult{}
-	}
-
-	relToPath := make(map[string]string, len(paths))
-	var relPaths []string
-	for _, path := range paths {
-		relPath, relErr := filepath.Rel(repoRoot, path)
-		if relErr != nil {
-			continue
-		}
-		cleanRel := filepath.Clean(relPath)
-		relToPath[cleanRel] = path
-		relPaths = append(relPaths, cleanRel)
-	}
-
-	if len(relPaths) == 0 {
-		return map[string]FileMetaResult{}
-	}
-
-	// --diff-filter=A returns only commits where a file was added.
-	// Without --follow: works for multiple paths in a single call.
-	// Format: date|hash on the marker line, then filename lines below.
-	args := []string{"log", "--diff-filter=A", "--format=__CHAGG_ADD__%aI|%H", "--name-only", "--"}
-	args = append(args, relPaths...)
-
-	raw, err := RunGit(repoRoot, args...)
-	if err != nil {
-		return map[string]FileMetaResult{}
-	}
-
 	result := make(map[string]FileMetaResult)
-	var currentTime time.Time
-	var currentHash string
 
+	// tracked maps a path, as it was called at the commit being read, to the
+	// files of today that were there.
+	tracked := make(map[string][]string, len(paths))
+	// Git only sees a move when both ends are in the pathspec.
+	pathspecs := []string{":(top,glob)**/.changes/**"}
+	for _, path := range paths {
+		rel, err := filepath.Rel(repoRoot, path)
+		if err != nil {
+			continue
+		}
+		rel = filepath.ToSlash(rel)
+		tracked[rel] = append(tracked[rel], path)
+		if changesDirOf(rel) == "" {
+			pathspecs = append(pathspecs, ":(top,literal)"+rel)
+		}
+	}
+	if len(tracked) == 0 {
+		return result
+	}
+
+	// Newest commit first, children always before their parents, so a move is
+	// read before the add it leads to.
+	args := []string{
+		"-c", "core.quotepath=off", "log", "--topo-order", "-M", "--diff-filter=AR",
+		"--format=" + addMarker + "%aI|%H", "--name-status", "--",
+	}
+	raw, err := RunGit(repoRoot, append(args, pathspecs...)...)
+	if err != nil {
+		return result
+	}
+
+	var commit FileMetaResult
 	for _, line := range SplitLines(raw) {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-
-		if strings.HasPrefix(line, "__CHAGG_ADD__") {
-			payload := strings.TrimPrefix(line, "__CHAGG_ADD__")
-			parts := strings.SplitN(payload, "|", 2)
-			if len(parts) != 2 {
-				currentTime = time.Time{}
-				currentHash = ""
-				continue
-			}
-			t, parseErr := time.Parse(time.RFC3339, strings.TrimSpace(parts[0]))
+		if payload, ok := strings.CutPrefix(line, addMarker); ok {
+			date, hash, _ := strings.Cut(payload, "|")
+			addedAt, parseErr := time.Parse(time.RFC3339, date)
 			if parseErr != nil {
-				currentTime = time.Time{}
-				currentHash = ""
-				continue
+				addedAt = time.Time{}
 			}
-			currentTime = t
-			currentHash = strings.TrimSpace(parts[1])
+			commit = FileMetaResult{AddedAt: addedAt, AddedCommitHash: hash}
+			continue
+		}
+		if commit.AddedAt.IsZero() {
 			continue
 		}
 
-		if currentTime.IsZero() {
+		// "A\tpath", or "R<similarity>\told path\tnew path".
+		fields := strings.Split(line, "\t")
+		file := fields[len(fields)-1]
+		if len(fields) == 3 && isSameEntry(repoRoot, fields[0], fields[1], file) {
+			old := fields[1]
+			// A file added at the old path after this move is another entry:
+			// what happened there before the move is not its history.
+			before := tracked[old][:0:0]
+			for _, path := range tracked[old] {
+				if _, added := result[path]; !added {
+					before = append(before, path)
+				}
+			}
+			tracked[old] = append(before, tracked[file]...)
+			// An add found at the new path so far was the same entry's on
+			// another branch; the original one is further back.
+			delete(tracked, file)
 			continue
 		}
 
-		cleanRel := filepath.Clean(filepath.FromSlash(line))
-		origPath, ok := relToPath[cleanRel]
-		if !ok {
-			continue
-		}
-
-		// Keep overwriting: git log walks newest→oldest, so the last
-		// write for each file is the oldest add commit.
-		result[origPath] = FileMetaResult{
-			AddedAt:          currentTime,
-			AddedCommitHash:  currentHash,
-			OriginalFilename: filepath.Base(cleanRel),
+		// Keep overwriting: the last write is the oldest add.
+		for _, path := range tracked[file] {
+			commit.OriginalFilename = filepath.Base(filepath.FromSlash(file))
+			result[path] = commit
 		}
 	}
 
 	return result
+}
+
+// isSameEntry reports whether what git calls a rename is an entry that moved.
+// Entries are short and look alike, so git also pairs a deleted entry with an
+// unrelated new one: only an unchanged file or an unchanged name counts. An
+// entry moved to another module is new there, unless the module itself moved.
+func isSameEntry(repoRoot, status, oldPath, newPath string) bool {
+	if status != "R100" && filepath.Base(oldPath) != filepath.Base(newPath) {
+		return false
+	}
+	oldDir := changesDirOf(oldPath)
+	if oldDir == changesDirOf(newPath) {
+		return true
+	}
+	_, err := os.Stat(filepath.Join(repoRoot, filepath.FromSlash(oldDir)))
+	return errors.Is(err, os.ErrNotExist)
+}
+
+// changesDirOf returns the .changes directory a slash-separated path is in, or
+// "" when it is in none.
+func changesDirOf(path string) string {
+	parts := strings.Split(path, "/")
+	for i, part := range parts {
+		if part == ".changes" {
+			return strings.Join(parts[:i+1], "/")
+		}
+	}
+	return ""
 }
 
 // FindGitRoot walks up from startPath until it finds a directory that contains a
