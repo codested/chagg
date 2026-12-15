@@ -107,7 +107,7 @@ Use `-q` / `--quiet` to suppress informational messages in scripts.
 | Configuration | [chagg.dev/docs/configuration](https://chagg.dev/docs/configuration) |
 | Change Entries | [chagg.dev/docs/change-entries](https://chagg.dev/docs/change-entries) |
 | CI Integration | [chagg.dev/docs/ci-integration](https://chagg.dev/docs/ci-integration) |
-| Multi-Module Repos | [chagg.dev/docs/multi-module](https://chagg.dev/docs/multi-module) |
+| Several Apps in One Repository | [chagg.dev/docs/multi-module](https://chagg.dev/docs/multi-module) |
 | Command Reference | [chagg.dev/docs/commands](https://chagg.dev/docs/commands) |
 | Web Dashboard | [chagg.dev/docs/web-dashboard](https://chagg.dev/docs/web-dashboard) |
 
