@@ -443,6 +443,12 @@ func renderBulletEntry(entry EntryWithMeta, baseDir string) string {
 		firstLine.WriteString(")*")
 	}
 
+	if len(entry.Entry.Audience) > 0 {
+		firstLine.WriteString(" *(for: ")
+		firstLine.WriteString(strings.Join(entry.Entry.Audience, ", "))
+		firstLine.WriteString(")*")
+	}
+
 	builder := strings.Builder{}
 	builder.WriteString("- ")
 	builder.WriteString(firstLine.String())

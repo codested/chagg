@@ -160,34 +160,24 @@ func loadEntries(repoRoot string, module changeentry.ModuleConfig, tags []semver
 	for i, p := range parsed {
 		validPaths[i] = p.path
 	}
-	batchMeta := gitutil.FileAddedMetaMany(repoRoot, validPaths)
+	batchMeta, err := gitutil.FileAddedMetaMany(repoRoot, validPaths)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	entries := make([]EntryWithMeta, 0, len(parsed))
 	for _, p := range parsed {
-		var addedAt time.Time
-		var addedCommitHash, originalFilename string
-		var hasGit bool
-
-		if meta, ok := batchMeta[p.path]; ok {
-			addedAt = meta.AddedAt
-			addedCommitHash = meta.AddedCommitHash
-			originalFilename = meta.OriginalFilename
-			hasGit = true
-		} else {
-			// Fallback for files not found in batch (renamed files need --follow).
-			addedAt, addedCommitHash, originalFilename, hasGit = gitutil.FileAddedMeta(repoRoot, p.path)
-		}
-
-		version := resolveVersion(p.entry, addedAt, hasGit, tags)
+		meta, hasGit := batchMeta[p.path]
+		version := resolveVersion(p.entry, meta.AddedAt, hasGit, tags)
 		slog.Debug("resolved entry version", "file", filepath.Base(p.path), "version", version)
 
 		entries = append(entries, EntryWithMeta{
 			Entry:            p.entry,
 			Module:           module,
 			Path:             p.path,
-			AddedAt:          addedAt,
-			AddedCommitHash:  addedCommitHash,
-			OriginalFilename: originalFilename,
+			AddedAt:          meta.AddedAt,
+			AddedCommitHash:  meta.AddedCommitHash,
+			OriginalFilename: meta.OriginalFilename,
 			HasGit:           hasGit,
 			Version:          version,
 		})
