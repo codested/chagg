@@ -45,6 +45,8 @@ func RunGitWithContext(ctx context.Context, dir string, args ...string) (string,
 	slog.Debug("git", "args", args, "dir", dir)
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
+	// A hook may inherit this from its git command; our pathspecs use magic.
+	cmd.Env = append(os.Environ(), "GIT_LITERAL_PATHSPECS=0")
 	out, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {

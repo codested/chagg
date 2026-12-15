@@ -1,6 +1,7 @@
 package gitutil
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -31,9 +32,9 @@ func FileAddedMeta(repoRoot, file string) (FileMetaResult, bool, error) {
 // FileAddedMetaMany returns, for each of the change entries at paths, the
 // commit that first added it. An entry that moved keeps its first commit, and
 // so its release and its ID. It moved when one commit removed it and added a
-// file of the same name in the same .changes directory, or when its whole
-// .changes directory moved. Any other new file is a new entry: entries are
-// short and look alike, so a similar text says nothing.
+// file with the same name and mostly the same text in the same .changes
+// directory, or when its whole module moved. Any other new file is a new
+// entry: in doubt, an entry is announced again rather than never.
 //
 // Paths may be absolute; the returned map is keyed by them. Files git does not
 // know are missing from it, as are all files when there is no git history. The
@@ -119,15 +120,20 @@ func (h *addedHistory) trace(rev string, tracked map[string][]string) error {
 		return fmt.Errorf("read the history of change entries: %w", err)
 	}
 	for _, c := range parseRawLog(raw) {
-		h.apply(c, tracked)
+		if err := h.apply(c, tracked); err != nil {
+			return err
+		}
 	}
 	return h.traceMovedDirs(files)
 }
 
 // apply takes one commit into account. tracked has the files' paths after the
 // commit and gets those before it.
-func (h *addedHistory) apply(c commitChanges, tracked map[string][]string) {
-	moves := movesWithin(c.changes)
+func (h *addedHistory) apply(c commitChanges, tracked map[string][]string) error {
+	moves, err := h.movesWithin(c.changes, tracked)
+	if err != nil {
+		return err
+	}
 	movedTo := make(map[string][]string, len(moves))
 	for to, from := range moves {
 		movedTo[from.path] = append(movedTo[from.path], tracked[to]...)
@@ -158,6 +164,7 @@ func (h *addedHistory) apply(c commitChanges, tracked map[string][]string) {
 		}
 		tracked[from] = before
 	}
+	return nil
 }
 
 func (h *addedHistory) add(file, at string, c commitChanges) {
@@ -166,8 +173,8 @@ func (h *addedHistory) add(file, at string, c commitChanges) {
 }
 
 // traceMovedDirs goes on with the files whose first commit so far created
-// their .changes directory while another one disappeared: there the directory
-// moved, and they are older.
+// their .changes directory: when that commit moved the whole module there,
+// they are older.
 func (h *addedHistory) traceMovedDirs(files []string) error {
 	type creation struct{ hash, dir string }
 	created := make(map[creation][]string)
@@ -194,19 +201,17 @@ func (h *addedHistory) traceMovedDirs(files []string) error {
 		if existed[i] {
 			continue
 		}
-		gone, err := h.goneWith(key.hash)
+		sources, err := h.movedDir(key.hash, key.dir)
 		if err != nil {
 			return err
 		}
 		for _, file := range created[key] {
-			from, ok := bestSource(change{path: h.at[file]}, gone, func(change) bool { return true })
-			if !ok {
-				continue
+			if from, ok := sources[h.at[file]]; ok {
+				if older[key.hash] == nil {
+					older[key.hash] = make(map[string][]string)
+				}
+				older[key.hash][from] = append(older[key.hash][from], file)
 			}
-			if older[key.hash] == nil {
-				older[key.hash] = make(map[string][]string)
-			}
-			older[key.hash][from.path] = append(older[key.hash][from.path], file)
 		}
 	}
 	for hash, tracked := range older {
@@ -217,30 +222,75 @@ func (h *addedHistory) traceMovedDirs(files []string) error {
 	return nil
 }
 
-// goneWith returns the files the commit deleted from .changes directories that
-// do not exist after it.
-func (h *addedHistory) goneWith(hash string) ([]change, error) {
+// movedDir returns where the files of the .changes directory dir, which the
+// commit created, were before it: nothing unless exactly one module that is
+// gone after the commit has the most unchanged files in common with it.
+func (h *addedHistory) movedDir(hash, dir string) (map[string]string, error) {
 	raw, err := RunGit(h.root, "diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--no-renames", "--no-relative",
-		"--no-commit-id", "--diff-filter=D", hash, "--", ":(top,glob)**/.changes/**")
+		"--no-commit-id", hash, "--", ":(top,glob)**/.changes/**")
 	if err != nil {
 		return nil, fmt.Errorf("read commit %s: %w", hash, err)
 	}
-	deleted := parseRaw(strings.Split(raw, "\x00"))
-	objects := make([]string, len(deleted))
-	for i, d := range deleted {
-		objects[i] = hash + ":" + changesDirOf(d.path)
-	}
-	exist, err := h.exist(objects)
-	if err != nil {
-		return nil, err
-	}
-	var gone []change
-	for i, d := range deleted {
-		if !exist[i] {
-			gone = append(gone, d)
+	added := make(map[string]change)              // by path inside .changes
+	deleted := make(map[string]map[string]change) // by directory, then likewise
+	for _, ch := range parseRaw(strings.Split(raw, "\x00")) {
+		from := changesDirOf(ch.path)
+		inside := strings.TrimPrefix(ch.path, from)
+		switch {
+		case ch.status == 'A' && from == dir:
+			added[inside] = ch
+		case ch.status == 'D' && from != dir:
+			if deleted[from] == nil {
+				deleted[from] = make(map[string]change)
+			}
+			deleted[from][inside] = ch
 		}
 	}
-	return gone, nil
+
+	best, most, tie := "", 0, false
+	for from, files := range deleted {
+		same := 0
+		for inside, ch := range files {
+			if a, ok := added[inside]; ok && a.newBlob == ch.oldBlob {
+				same++
+			}
+		}
+		if same > most {
+			best, most, tie = from, same, false
+		} else if same == most {
+			tie = true
+		}
+	}
+	if most == 0 || tie {
+		return nil, nil
+	}
+	// The .changes directory of the repository root has no module directory
+	// that could be gone.
+	gone := []string{hash + ":" + best}
+	if module := path.Dir(best); module != "." {
+		gone = append(gone, hash+":"+module)
+	}
+	exist, err := h.exist(gone)
+	if err != nil || slices.Contains(exist, true) {
+		return nil, err
+	}
+
+	var pairs []pair
+	for inside, a := range added {
+		if from, ok := deleted[best][inside]; ok {
+			pairs = append(pairs, pair{add: a, from: from})
+		}
+	}
+	if err := h.rate(pairs); err != nil {
+		return nil, err
+	}
+	sources := make(map[string]string)
+	for _, p := range pairs {
+		if p.likeness > 0 {
+			sources[p.add.path] = p.from.path
+		}
+	}
+	return sources, nil
 }
 
 // exist reports for each object, such as "<commit>:<path>", whether it exists.
@@ -249,16 +299,11 @@ func (h *addedHistory) exist(objects []string) ([]bool, error) {
 	if len(objects) == 0 {
 		return result, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), defaultGitTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "cat-file", "--batch-check=%(objecttype)")
-	cmd.Dir = h.root
-	cmd.Stdin = strings.NewReader(strings.Join(objects, "\n") + "\n")
-	out, err := cmd.Output()
+	out, err := h.catFile("--batch-check=%(objecttype)", objects)
 	if err != nil {
-		return nil, fmt.Errorf("git cat-file: %w", err)
+		return nil, err
 	}
-	lines := SplitLines(string(out))
+	lines := SplitLines(out)
 	if len(lines) != len(objects) {
 		return nil, fmt.Errorf("git cat-file: %d answers to %d questions", len(lines), len(objects))
 	}
@@ -266,6 +311,41 @@ func (h *addedHistory) exist(objects []string) ([]bool, error) {
 		result[i] = line == "tree"
 	}
 	return result, nil
+}
+
+// texts returns the contents of blobs.
+func (h *addedHistory) texts(blobs []string) (map[string]string, error) {
+	texts := make(map[string]string, len(blobs))
+	if len(blobs) == 0 {
+		return texts, nil
+	}
+	out, err := h.catFile("--batch", blobs)
+	if err != nil {
+		return nil, err
+	}
+	// "<blob> blob <size>", the content, and a newline each.
+	for _, blob := range blobs {
+		header, rest, _ := strings.Cut(out, "\n")
+		var size int
+		if _, err := fmt.Sscanf(header, blob+" blob %d", &size); err != nil || size >= len(rest) {
+			return nil, fmt.Errorf("git cat-file: unexpected answer %q", header)
+		}
+		texts[blob], out = rest[:size], rest[size+1:]
+	}
+	return texts, nil
+}
+
+func (h *addedHistory) catFile(mode string, objects []string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultGitTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "cat-file", mode)
+	cmd.Dir = h.root
+	cmd.Stdin = strings.NewReader(strings.Join(objects, "\n") + "\n")
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("git cat-file: %w", err)
+	}
+	return string(out), nil
 }
 
 // change is one changed file of a commit; status is git's, such as 'A'.
@@ -318,46 +398,123 @@ func parseRaw(fields []string) []change {
 	return changes
 }
 
-// movesWithin finds the entries a commit moved inside their .changes
-// directory: the new path, and the change at the old one. That one is a
-// deletion, or the old name got another text in the same commit.
-func movesWithin(changes []change) map[string]change {
-	moves := make(map[string]change)
-	used := make(map[string]bool)
-	// The surest pairs first, so that they are not taken by others.
-	for _, fits := range []func(add, from change) bool{
-		func(add, from change) bool { return from.status == 'D' && from.oldBlob == add.newBlob },
-		func(add, from change) bool { return from.status == 'M' && from.oldBlob == add.newBlob },
-		func(_, from change) bool { return from.status == 'D' },
-	} {
-		for _, add := range changes {
-			dir := changesDirOf(add.path)
-			if _, found := moves[add.path]; found || add.status != 'A' || dir == "" {
-				continue
-			}
-			from, ok := bestSource(add, changes, func(from change) bool {
-				return !used[from.path] && fits(add, from) && changesDirOf(from.path) == dir
-			})
-			if ok {
-				moves[add.path] = from
-				used[from.path] = true
-			}
-		}
-	}
-	return moves
+// pair is an added file and the change its text may have come from.
+type pair struct {
+	add, from change
+	likeness  float64 // 0: another entry
 }
 
-// bestSource returns the allowed change with the same file name as add whose
-// path ends most like add's.
-func bestSource(add change, from []change, allowed func(change) bool) (change, bool) {
-	var best change
-	most := 0
-	for _, c := range from {
-		if n := commonEnd(add.path, c.path); n > most && allowed(c) {
-			best, most = c, n
+// movesWithin finds the entries the commit moved inside their .changes
+// directory, as far as tracked needs them: the new path, and the change at the old one. That one is
+// a deletion, or the old name got another text in the same commit.
+func (h *addedHistory) movesWithin(changes []change, tracked map[string][]string) (map[string]change, error) {
+	wanted := make(map[string]bool) // file names
+	for _, ch := range changes {
+		if len(tracked[ch.path]) > 0 && changesDirOf(ch.path) != "" {
+			wanted[path.Base(ch.path)] = true
 		}
 	}
-	return best, most > 0
+	if len(wanted) == 0 {
+		return nil, nil
+	}
+
+	var adds, froms []change
+	for _, ch := range changes {
+		switch {
+		case !wanted[path.Base(ch.path)]:
+		case ch.status == 'A':
+			adds = append(adds, ch)
+		case ch.status == 'D' || ch.status == 'M':
+			froms = append(froms, ch)
+		}
+	}
+	var pairs []pair
+	for _, add := range adds {
+		for _, from := range froms {
+			if path.Base(add.path) == path.Base(from.path) && changesDirOf(add.path) == changesDirOf(from.path) &&
+				(from.status == 'D' || from.oldBlob == add.newBlob) {
+				pairs = append(pairs, pair{add: add, from: from})
+			}
+		}
+	}
+	if err := h.rate(pairs); err != nil {
+		return nil, err
+	}
+
+	// The surest pairs first, so that they are not taken by others.
+	slices.SortStableFunc(pairs, func(a, b pair) int {
+		return cmp.Or(
+			cmp.Compare(b.likeness, a.likeness),
+			cmp.Compare(a.from.status, b.from.status), // 'D' before 'M'
+			cmp.Compare(commonEnd(b.add.path, b.from.path), commonEnd(a.add.path, a.from.path)),
+		)
+	})
+	moves := make(map[string]change)
+	used := make(map[string]bool)
+	for _, p := range pairs {
+		if _, found := moves[p.add.path]; !found && !used[p.from.path] && p.likeness > 0 {
+			moves[p.add.path] = p.from
+			used[p.from.path] = true
+		}
+	}
+	return moves, nil
+}
+
+// rate sets how alike the two texts of each pair are.
+func (h *addedHistory) rate(pairs []pair) error {
+	var blobs []string
+	for _, p := range pairs {
+		if p.add.newBlob != p.from.oldBlob {
+			blobs = append(blobs, p.add.newBlob, p.from.oldBlob)
+		}
+	}
+	slices.Sort(blobs)
+	texts, err := h.texts(slices.Compact(blobs))
+	if err != nil {
+		return err
+	}
+	for i, p := range pairs {
+		if p.add.newBlob == p.from.oldBlob {
+			pairs[i].likeness = 2
+		} else {
+			pairs[i].likeness = likeness(texts[p.add.newBlob], texts[p.from.oldBlob])
+		}
+	}
+	return nil
+}
+
+// likeness is the share of lines two entries have in common, without their
+// front matter, or 0 when it is less than half.
+func likeness(a, b string) float64 {
+	as, bs := entryLines(a), entryLines(b)
+	longer := max(len(as), len(bs))
+	same := 0
+	for _, line := range as {
+		if i := slices.Index(bs, line); i >= 0 {
+			bs = slices.Delete(bs, i, i+1)
+			same++
+		}
+	}
+	if same == 0 || 2*same < longer {
+		return 0
+	}
+	return float64(same) / float64(longer)
+}
+
+func entryLines(text string) []string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	if front, ok := strings.CutPrefix(text, "---\n"); ok {
+		if _, body, ok := strings.Cut(front, "\n---\n"); ok {
+			text = body
+		}
+	}
+	var lines []string
+	for line := range strings.Lines(text) {
+		if line = strings.TrimSpace(line); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return lines
 }
 
 // commonEnd counts the last path elements a and b share.

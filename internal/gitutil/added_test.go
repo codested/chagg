@@ -268,6 +268,85 @@ func TestFileAddedMeta_SameEntryInSeveralModules(t *testing.T) {
 	h.expect("c/.changes/1.0.0/fix__x.md", first, "fix__x.md", 1)
 }
 
+// One commit replaces an entry by another one of the same name.
+func TestFileAddedMeta_OtherTextSameNameIsNew(t *testing.T) {
+	h := newHistory(t)
+	h.write(".changes/1.0/chore__deps.md", longEntry)
+	h.commit()
+	h.git("rm", "-q", ".changes/1.0/chore__deps.md")
+	h.write(".changes/1.1/chore__deps.md", "---\ncomponent: [api]\n---\n\nNew payment software\n\nCards work again.\n")
+	added := h.commit()
+	h.expect(".changes/1.1/chore__deps.md", added, "chore__deps.md", 2)
+}
+
+func TestFileAddedMeta_TwoEditedMovesOfOneName(t *testing.T) {
+	h := newHistory(t)
+	h.write(".changes/1.0/fix__x.md", "The first title\n\nThe first text.\n")
+	first := h.commit()
+	h.write(".changes/next/fix__x.md", "Another title\n\nAnother text.\n")
+	second := h.commit()
+	h.move(".changes/1.0/fix__x.md", ".changes/released/1.0/fix__x.md")
+	h.write(".changes/released/1.0/fix__x.md", "The first title\n\nThe first text, corrected.\n")
+	h.move(".changes/next/fix__x.md", ".changes/1.1/fix__x.md")
+	h.write(".changes/1.1/fix__x.md", "Another title\n\nAnother text, corrected.\n")
+	h.commit()
+	h.expect(".changes/released/1.0/fix__x.md", first, "fix__x.md", 1)
+	h.expect(".changes/1.1/fix__x.md", second, "fix__x.md", 2)
+}
+
+func TestFileAddedMeta_ModulesRenamedTogether(t *testing.T) {
+	h := newHistory(t)
+	h.write("foo-api/.changes/feature__init.md", "The API\n\nIt answers.\n")
+	api := h.commit()
+	h.write("foo-web/.changes/feature__init.md", "The web app\n\nIt shows.\n")
+	web := h.commit()
+	h.git("mv", "foo-api", "api")
+	h.git("mv", "foo-web", "web")
+	h.commit()
+	h.expect("api/.changes/feature__init.md", api, "feature__init.md", 1)
+	h.expect("web/.changes/feature__init.md", web, "feature__init.md", 2)
+}
+
+func TestFileAddedMeta_OtherModuleInPlaceOfADeletedOne(t *testing.T) {
+	h := newHistory(t)
+	h.write("legacy/.changes/feature__init.md", "The old app\n\nIt works.\n")
+	h.commit()
+	h.git("rm", "-rq", "legacy")
+	h.write("shop/.changes/feature__init.md", "The shop\n\nIt sells.\n")
+	added := h.commit()
+	h.expect("shop/.changes/feature__init.md", added, "feature__init.md", 2)
+}
+
+func TestFileAddedMeta_OnlyEntryFiledInAnotherModule(t *testing.T) {
+	h := newHistory(t)
+	h.write("a/main.go", "package a\n")
+	h.write("a/.changes/fix__x.md", longEntry)
+	h.commit()
+	h.move("a/.changes/fix__x.md", "b/.changes/fix__x.md")
+	moved := h.commit()
+	h.expect("b/.changes/fix__x.md", moved, "fix__x.md", 2)
+}
+
+func TestFileAddedMeta_RootChangesMovedToAModule(t *testing.T) {
+	h := newHistory(t)
+	h.write(".changes/fix__x.md", longEntry)
+	h.write(".changes/fix__y.md", "Title\n\nText.\n")
+	first := h.commit()
+	h.move(".changes", "app/.changes")
+	h.write("app/.changes/fix__y.md", "Title\n\nText, corrected.\n")
+	h.commit()
+	h.expect("app/.changes/fix__x.md", first, "fix__x.md", 1)
+	h.expect("app/.changes/fix__y.md", first, "fix__y.md", 1)
+}
+
+func TestFileAddedMeta_LiteralPathspecsFromAHook(t *testing.T) {
+	h := newHistory(t)
+	h.write(".changes/fix__x.md", longEntry)
+	added := h.commit()
+	t.Setenv("GIT_LITERAL_PATHSPECS", "1")
+	h.expect(".changes/fix__x.md", added, "fix__x.md", 1)
+}
+
 func TestFileAddedMeta_OldModulePathUsedAgain(t *testing.T) {
 	h := newHistory(t)
 	h.write("a/.changes/fix__x.md", longEntry)
