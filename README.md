@@ -32,7 +32,7 @@ curl -fsSL https://raw.githubusercontent.com/codested/chagg/main/install.sh | sh
 curl -fsSL https://raw.githubusercontent.com/codested/chagg/main/install.sh | sh -s -- --dir ~/.local/bin
 ```
 
-**From source** (requires Go 1.23+):
+**From source** (requires Go 1.26+):
 
 ```bash
 go install github.com/codested/chagg/cmd/chagg@latest
@@ -73,7 +73,7 @@ chagg release --push
 
 ## Scripting and piping
 
-All commands support `--format json` for machine-readable output. JSON includes `schema_version` for forward-compatible parsing.
+`chagg check`, `log`, `generate` and `config` take `--format json` for machine-readable output. JSON includes `schema_version` for forward-compatible parsing.
 
 ```bash
 chagg generate --format json | jq '.groups[].types[].entries[].preview'
@@ -81,7 +81,7 @@ chagg log --format json | jq '.next_tag'
 chagg generate --format json | jq '.groups[] | select(.isStaging) | .next_version'
 chagg check --format json | jq '.summary'
 chagg config --format json | jq '.git_write'
-VERSION=$(chagg release --dry-run --version-only)
+VERSION=$(chagg release --version-only)
 echo "Long description" | chagg add feat__foo --body - --bump minor
 ```
 
@@ -97,7 +97,7 @@ Use `-q` / `--quiet` to suppress informational messages in scripts.
 |------|---------|
 | `0` | Success |
 | `1` | General error (I/O failure, git error) |
-| `2` | Validation error (malformed entry, invalid flag) |
+| `2` | Validation error (malformed entry, invalid flag value) |
 | `3` | Conflict (tag already exists, uncommitted changes) |
 
 ## Documentation
@@ -115,10 +115,13 @@ Use `-q` / `--quiet` to suppress informational messages in scripts.
 
 ## GitHub Action
 
-The [`chagg-github-actions`](https://github.com/codested/chagg-github-actions) provides two composite actions:
+The [`chagg-github-actions`](https://github.com/codested/chagg-github-actions) provides a composite action for each step:
 
 - **CI** — validates entries on every push/PR, posts changelog preview comments
-- **Release** — generates changelogs on version tag push, exposes `changelog`, `version`, and `module_dir` outputs
+- **Release** — generates changelogs on version tag push, exposes `changelog`, `version`, `module` and `module_dir` outputs
+- **Tag** — tags the commit someone released with the **Release** button in chagg
+- **Deploy** — tells chagg that a version is deployed
+- **Sync** — uploads the full changelog history to chagg
 
 ## Community
 

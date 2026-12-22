@@ -21,7 +21,7 @@ func GenerateCommand() *cli.Command {
 			"By default shows staging changes and the most recent tagged release (-n 1 --show-staging). " +
 			"Use -n to control how many tagged releases to include (0 = all), " +
 			"--only-staging for staging-only output, " +
-			"--no-show-staging to omit unreleased changes, " +
+			"--show-staging=false to omit unreleased changes, " +
 			"--since to set a version boundary, " +
 			"and --audience / --component / --type to filter entries.",
 		Flags: []cli.Flag{
@@ -166,7 +166,7 @@ func validateGenerateFlags(cmd *cli.Command) error {
 		return changeentry.NewValidationError("flags", "--only-staging cannot be combined with -n")
 	}
 	if !cmd.Bool("show-staging") {
-		return changeentry.NewValidationError("flags", "--only-staging cannot be combined with --no-show-staging")
+		return changeentry.NewValidationError("flags", "--only-staging cannot be combined with --show-staging=false")
 	}
 
 	return nil
