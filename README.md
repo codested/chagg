@@ -9,11 +9,13 @@ validates them, shows release previews, generates Markdown changelogs, and creat
 
 ## Installation
 
-**Quick install** (Linux, macOS):
+**Quick install** (Linux, macOS, and Windows in Git Bash):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/codested/chagg/main/install.sh | sh
 ```
+
+The script compares the download with the release's checksums and installs nothing if they don't match or are missing.
 
 <details>
 <summary><strong>Other methods</strong></summary>
@@ -21,10 +23,10 @@ curl -fsSL https://raw.githubusercontent.com/codested/chagg/main/install.sh | sh
 **Pin a specific version:**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/codested/chagg/main/install.sh | sh -s -- --version v1.2.3
+curl -fsSL https://raw.githubusercontent.com/codested/chagg/main/install.sh | sh -s -- --version 0.16.0
 ```
 
-**Custom install directory** (default: `/usr/local/bin`):
+**Custom install directory** (default: `/usr/local/bin`, on Windows `~/bin`):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/codested/chagg/main/install.sh | sh -s -- --dir ~/.local/bin
@@ -38,7 +40,7 @@ go install github.com/codested/chagg/cmd/chagg@latest
 
 **Manual download:**
 
-Download the binary for your platform from the [releases page](https://github.com/codested/chagg/releases), make it executable, and move it to a directory in your `PATH`.
+Download the file for your platform from the [releases page](https://github.com/codested/chagg/releases). On Linux and macOS, make it executable and move it to a directory in your `PATH` as `chagg`. On Windows, unpack the zip and move `chagg.exe` to a directory in your `Path`. `checksums.txt` on the same page has the SHA-256 of each file.
 
 </details>
 
