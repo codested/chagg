@@ -31,11 +31,11 @@ jobs:
           VERSION_PKG="github.com/codested/chagg/internal/version"
           VERSION="${GITHUB_REF_NAME#v}"
           LDFLAGS="-s -w -X ${VERSION_PKG}.Version=${VERSION} -X ${VERSION_PKG}.Commit=${GITHUB_SHA} -X ${VERSION_PKG}.Date=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          go build -ldflags="$LDFLAGS" -o /tmp/chagg-release ./cmd/chagg
+          go build -ldflags="$LDFLAGS" -o "$RUNNER_TEMP/chagg-release" ./cmd/chagg
 
       - name: Generate release notes
         run: |
-          /tmp/chagg-release generate -n 1 --show-staging false | tail -n +3 > release-notes.md
+          "$RUNNER_TEMP/chagg-release" generate -n 1 --show-staging false | tail -n +3 > release-notes.md
 
       - name: Upload changelog to chagg service
         env:
@@ -44,7 +44,7 @@ jobs:
         # (A step's own env isn't visible to its `if`, so the check lives here.)
         run: |
           if [ -z "$CHAGG_API_KEY" ]; then echo "CHAGG_API_KEY not set, skipping upload"; exit 0; fi
-          /tmp/chagg-release generate -n 1 --format json > "$RUNNER_TEMP/chagg-upload.json"
+          "$RUNNER_TEMP/chagg-release" generate -n 1 --format json > "$RUNNER_TEMP/chagg-upload.json"
           HTTP_CODE=$(curl -sS -o "$RUNNER_TEMP/chagg-response.json" -w '%{http_code}' --max-time 60 \
             -X POST \
             -H 'Content-Type: application/json' \
@@ -59,7 +59,7 @@ jobs:
           fi
 
       - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@v7
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: '~> v2'
           args: release --release-notes=release-notes.md
