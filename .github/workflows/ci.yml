@@ -61,3 +61,40 @@ jobs:
             echo "::warning title=chagg upload failed::Could not upload the changelog (HTTP $HTTP_CODE)."
             cat "$RUNNER_TEMP/chagg-response.json" 2>/dev/null || true
           fi
+
+  installer:
+    name: Test install.sh
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Lint
+        run: shellcheck install.sh tests/install.sh
+      - name: Test
+        run: tests/install.sh
+
+  # install.sh with the files of a real release. A fixed version, so that a
+  # pull request doesn't depend on the release being made at the moment.
+  install:
+    name: Install a release (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: 0.16.0
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install to the default directory
+        run: sh install.sh --version "$VERSION"
+      - name: Run it
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then DIR="$HOME/bin"; else DIR=/usr/local/bin; fi
+          "$DIR/chagg" --version | grep -F "$VERSION"
+      - name: Install to another directory
+        run: |
+          sh install.sh --version "$VERSION" --dir "$RUNNER_TEMP/new/bin"
+          "$RUNNER_TEMP/new/bin/chagg" --version | grep -F "$VERSION"
