@@ -45,12 +45,9 @@ func InitCommand(cio changeentry.ConfigIO) *cli.Command {
 // runInit is the testable core of the init command. cwd is the current working
 // directory; all other I/O goes through the supplied reader/writer and ConfigIO.
 func runInit(cwd string, cio changeentry.ConfigIO, in io.Reader, out io.Writer, noPrompt bool) error {
-	repoRoot, hasGitRoot, err := gitutil.FindGitRoot(cwd)
+	repoRoot, err := gitutil.RequireGitRoot(cwd)
 	if err != nil {
 		return err
-	}
-	if !hasGitRoot {
-		return changeentry.NewValidationError("git", "not inside a git repository; run 'git init' first")
 	}
 
 	p := newInitPrompter(in, out, noPrompt)
@@ -81,6 +78,17 @@ func (p *initPrompter) println(s string) {
 	fmt.Fprintln(p.writer, s)
 }
 
+// readLine returns the answer to a prompt. When the input has ended, this and all
+// further prompts use their defaults, as with --no-prompt.
+func (p *initPrompter) readLine() string {
+	line, err := p.reader.ReadString('\n')
+	if err != nil {
+		p.noPrompt = true
+		p.println("")
+	}
+	return strings.TrimSpace(line)
+}
+
 // ask prompts for a text answer. When noPrompt is true the default is returned
 // immediately (and printed so the user can see which value was chosen).
 func (p *initPrompter) ask(question, defaultAnswer string) string {
@@ -95,8 +103,7 @@ func (p *initPrompter) ask(question, defaultAnswer string) string {
 	} else {
 		p.printf("%s: ", question)
 	}
-	line, _ := p.reader.ReadString('\n')
-	trimmed := strings.TrimSpace(line)
+	trimmed := p.readLine()
 	if trimmed == "" {
 		return defaultAnswer
 	}
@@ -119,8 +126,7 @@ func (p *initPrompter) yesNo(question string, defaultYes bool) bool {
 		return defaultYes
 	}
 	p.printf("%s [%s]: ", question, opts)
-	line, _ := p.reader.ReadString('\n')
-	switch strings.ToLower(strings.TrimSpace(line)) {
+	switch strings.ToLower(p.readLine()) {
 	case "y", "yes":
 		return true
 	case "n", "no":
@@ -194,9 +200,9 @@ func initSingleModule(p *initPrompter, repoRoot string) error {
 // potentially conflicting existing plain-version tags, then creates .changes
 // directories and writes a .chagg.yaml with the modules list.
 func initMultiModule(p *initPrompter, cio changeentry.ConfigIO, repoRoot string) error {
-	if err := warnAboutPlainTags(p, repoRoot); err != nil {
-		// Tag listing failures are non-fatal — just skip the warning.
-		_ = err
+	if !confirmPlainTags(p, repoRoot) {
+		p.println("Nothing was changed.")
+		return nil
 	}
 
 	modules, err := collectModules(p, repoRoot)
@@ -247,7 +253,7 @@ func collectModules(p *initPrompter, repoRoot string) ([]changeentry.RawModule, 
 				p.println("  At least one module name is required.")
 				// In non-interactive mode we cannot loop; bail out.
 				if p.noPrompt {
-					return nil, nil
+					return nil, changeentry.NewValidationError("module name", "input ended before a module was named")
 				}
 				continue
 			}
@@ -310,13 +316,14 @@ func writeModuleConfig(p *initPrompter, cio changeentry.ConfigIO, repoRoot strin
 	return nil
 }
 
-// warnAboutPlainTags lists existing plain SemVer tags (those without a module
+// confirmPlainTags lists existing plain SemVer tags (those without a module
 // prefix) and warns the user they may conflict with future module releases.
-// If the user declines to continue, an error is returned.
-func warnAboutPlainTags(p *initPrompter, repoRoot string) error {
+// It reports whether to continue, which is also true when the tags can't be
+// listed.
+func confirmPlainTags(p *initPrompter, repoRoot string) bool {
 	tags, err := gitutil.ListSemVerTags(repoRoot, "")
 	if err != nil || len(tags) == 0 {
-		return err
+		return true
 	}
 
 	// Filter to tags that are exactly a bare SemVer (no module prefix): they
@@ -332,7 +339,7 @@ func warnAboutPlainTags(p *initPrompter, repoRoot string) error {
 		}
 	}
 	if len(plainTags) == 0 {
-		return nil
+		return true
 	}
 
 	p.printf("\nWarning: %d existing version tag(s) without a module prefix found:\n", len(plainTags))
@@ -342,10 +349,7 @@ func warnAboutPlainTags(p *initPrompter, repoRoot string) error {
 	p.println("These tags may be interpreted as releases belonging to no specific module,")
 	p.println("which can cause unexpected version assignments in a multi-module setup.")
 
-	if !p.yesNo("Continue with multi-module setup anyway?", true) {
-		return changeentry.NewValidationError("init", "aborted by user")
-	}
-	return nil
+	return p.yesNo("Continue with multi-module setup anyway?", true)
 }
 
 // ── helpers ───────────────────────────────────────────────────────────────────

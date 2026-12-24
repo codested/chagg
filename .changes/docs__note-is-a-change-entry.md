@@ -1,0 +1,1 @@
+The help and the README explain that a note and a change entry are the same thing: the small file you write with each change. The README links to the guide for moving to chagg, the comparison with other tools and the demo.

@@ -9,8 +9,13 @@ import (
 	"strings"
 )
 
+// errEndOfInput says that a prompt can't be answered any more. It continues as
+// without prompts: with the default, or the error --no-prompt gives.
+var errEndOfInput = errors.New("end of input")
+
 // promptString prints label to output and reads a single line from reader.
-// When the user enters a blank line, defaultValue is returned.
+// When the user enters a blank line, defaultValue is returned; when the input
+// has ended, errEndOfInput.
 func promptString(reader *bufio.Reader, output io.Writer, label string, defaultValue string) (string, error) {
 	if defaultValue == "" {
 		_, _ = fmt.Fprint(output, label)
@@ -24,6 +29,10 @@ func promptString(reader *bufio.Reader, output io.Writer, label string, defaultV
 	}
 
 	value = strings.TrimSpace(value)
+	if value == "" && err != nil {
+		_, _ = fmt.Fprintln(output)
+		return "", errEndOfInput
+	}
 	if value == "" {
 		return defaultValue, nil
 	}
@@ -39,12 +48,16 @@ func resolveType(registry TypeRegistry, params Params, reader *bufio.Reader, out
 		}
 	}
 
+	required := NewValidationError("type", "--type is required when running non-interactively")
 	if !interactive {
-		return "", NewValidationError("type", "--type is required when running non-interactively")
+		return "", required
 	}
 
 	for {
 		value, err := promptString(reader, output, registry.TypePrompt(), "")
+		if errors.Is(err, errEndOfInput) {
+			return "", required
+		}
 		if err != nil {
 			return "", err
 		}
@@ -70,6 +83,9 @@ func resolveBump(params Params, reader *bufio.Reader, output io.Writer, interact
 		}
 		for {
 			value, err := promptString(reader, output, BumpPrompt(), "")
+			if errors.Is(err, errEndOfInput) {
+				return "", nil
+			}
 			if err != nil {
 				return "", err
 			}
@@ -101,6 +117,9 @@ func resolveStringList(flagValue string, isSet bool, reader *bufio.Reader, outpu
 		}
 		defaultText := strings.Join(defaultValue, ",")
 		value, err := promptString(reader, output, label+": ", defaultText)
+		if errors.Is(err, errEndOfInput) {
+			return defaultValue, nil
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -127,6 +146,9 @@ func resolveRank(params Params, reader *bufio.Reader, output io.Writer, interact
 		defaultText := strconv.Itoa(params.Defaults.Rank)
 		for {
 			value, err := promptString(reader, output, "Rank (higher numbers are shown first): ", defaultText)
+			if errors.Is(err, errEndOfInput) {
+				return params.Defaults.Rank, nil
+			}
 			if err != nil {
 				return 0, err
 			}
@@ -153,7 +175,11 @@ func resolveRelease(params Params, reader *bufio.Reader, output io.Writer, inter
 		if !interactive {
 			return "", nil
 		}
-		return promptString(reader, output, "Release version (optional): ", "")
+		value, err := promptString(reader, output, "Release version (optional): ", "")
+		if errors.Is(err, errEndOfInput) {
+			return "", nil
+		}
+		return value, err
 	}
 
 	// Flag not passed — skip silently.

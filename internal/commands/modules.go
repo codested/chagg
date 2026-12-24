@@ -43,17 +43,19 @@ func ConfigModulesSubcommand() *cli.Command {
 }
 
 func modulesAction(_ context.Context, cmd *cli.Command) error {
+	format, err := parseFormat(cmd, "text", "json")
+	if err != nil {
+		return err
+	}
+
 	cwd, err := os.Getwd()
 	if err != nil {
 		return fmt.Errorf("get working directory: %w", err)
 	}
 
-	repoRoot, hasGit, err := gitutil.FindGitRoot(cwd)
+	repoRoot, err := gitutil.RequireGitRoot(cwd)
 	if err != nil {
 		return err
-	}
-	if !hasGit {
-		return changeentry.NewValidationError("git", "not inside a git repository")
 	}
 
 	infos, err := resolveModuleInfos(repoRoot)
@@ -61,7 +63,7 @@ func modulesAction(_ context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	switch cmd.String("format") {
+	switch format {
 	case "json":
 		return renderModulesJSON(infos, os.Stdout)
 	default:

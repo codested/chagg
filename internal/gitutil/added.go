@@ -19,6 +19,14 @@ type FileMetaResult struct {
 	AddedAt          time.Time
 	AddedCommitHash  string
 	OriginalFilename string
+	History          FileHistory
+}
+
+// FileHistory has all commits that added a file, and those that removed it
+// again. Several added it when it was cherry-picked, or reverted and added
+// again. Moves are neither.
+type FileHistory struct {
+	Added, Removed []string
 }
 
 // FileAddedMeta is FileAddedMetaMany for one file. The second return value is
@@ -40,7 +48,10 @@ func FileAddedMeta(repoRoot, file string) (FileMetaResult, bool, error) {
 // know are missing from it, as are all files when there is no git history. The
 // error says that there is a history but reading it failed.
 func FileAddedMetaMany(repoRoot string, paths []string) (map[string]FileMetaResult, error) {
-	h := addedHistory{root: repoRoot, result: make(map[string]FileMetaResult), at: make(map[string]string)}
+	h := addedHistory{
+		root: repoRoot, result: make(map[string]FileMetaResult), at: make(map[string]string),
+		removed: make(map[string][]removal),
+	}
 	tracked := make(map[string][]string, len(paths))
 	rels := make(map[string]string, len(paths))
 	for _, p := range paths {
@@ -79,6 +90,9 @@ func FileAddedMetaMany(repoRoot string, paths []string) (map[string]FileMetaResu
 	if err := h.trace("HEAD", respelled); err != nil {
 		return nil, err
 	}
+	if err := h.setRemoved(); err != nil {
+		return nil, err
+	}
 	return h.result, nil
 }
 
@@ -88,7 +102,12 @@ type addedHistory struct {
 	root   string
 	result map[string]FileMetaResult
 	at     map[string]string // where each file in result was at its commit
+
+	removed map[string][]removal // by file
 }
+
+// removal is a commit that deleted the text blob at a path.
+type removal struct{ hash, path, blob string }
 
 // trace reads the history of rev for the files of today in tracked, keyed by
 // their path at rev.
@@ -151,6 +170,11 @@ func (h *addedHistory) apply(c commitChanges, tracked map[string][]string) error
 				h.add(file, ch.path, c)
 			}
 		}
+		if ch.status == 'D' && !isSource {
+			for _, file := range tracked[ch.path] {
+				h.removed[file] = append(h.removed[file], removal{c.hash, ch.path, ch.oldBlob})
+			}
+		}
 	}
 
 	for from, files := range movedTo {
@@ -168,8 +192,53 @@ func (h *addedHistory) apply(c commitChanges, tracked map[string][]string) error
 }
 
 func (h *addedHistory) add(file, at string, c commitChanges) {
-	h.result[file] = FileMetaResult{AddedAt: c.at, AddedCommitHash: c.hash, OriginalFilename: path.Base(at)}
+	history := h.result[file].History
+	history.Added = append(history.Added, c.hash)
+	h.result[file] = FileMetaResult{AddedAt: c.at, AddedCommitHash: c.hash, OriginalFilename: path.Base(at), History: history}
 	h.at[file] = at
+}
+
+// setRemoved adds the removals to the results. A commit that put the same text
+// into another module moved the entry there and did not remove it.
+func (h *addedHistory) setRemoved() error {
+	var commits []string
+	for file, removals := range h.removed {
+		if _, ok := h.result[file]; !ok {
+			continue
+		}
+		for _, r := range removals {
+			commits = append(commits, r.hash)
+		}
+	}
+	if len(commits) == 0 {
+		return nil
+	}
+	slices.Sort(commits)
+	raw, err := runGitInput(h.root, strings.Join(slices.Compact(commits), "\n")+"\n",
+		"-c", "log.showRoot=true", "log", "-z", "--no-walk=unsorted", "--stdin", "--raw", "--no-abbrev", "--no-renames",
+		"--no-relative", "--no-show-signature", "--no-color", "--format="+commitMarker+"%H %aI",
+		"--", ":(top,glob)**/.changes/**")
+	if err != nil {
+		return fmt.Errorf("read the commits that removed change entries: %w", err)
+	}
+	type text struct{ hash, name, blob string }
+	elsewhere := make(map[text]bool)
+	for _, c := range parseRawLog(raw) {
+		for _, ch := range c.changes {
+			if ch.status == 'A' {
+				elsewhere[text{c.hash, path.Base(ch.path), ch.newBlob}] = true
+			}
+		}
+	}
+	for file, meta := range h.result {
+		for _, r := range h.removed[file] {
+			if !elsewhere[text{r.hash, path.Base(r.path), r.blob}] {
+				meta.History.Removed = append(meta.History.Removed, r.hash)
+			}
+		}
+		h.result[file] = meta
+	}
+	return nil
 }
 
 // traceMovedDirs goes on with the files whose first commit so far created
@@ -348,7 +417,7 @@ func (h *addedHistory) catFile(mode string, objects []string) (string, error) {
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("git cat-file: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return "", fmt.Errorf("git cat-file: %v: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	return string(out), nil
 }

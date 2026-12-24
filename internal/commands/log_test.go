@@ -11,12 +11,12 @@ import (
 func TestComputeVersionHintsNoTagsNoStaging(t *testing.T) {
 	cl := &changelog.ChangeLog{Module: changeentry.ModuleConfig{Name: "default"}}
 
-	latest, next := computeVersionHints(changeentry.ModuleConfig{}, nil, cl)
-	if latest != "none" {
-		t.Fatalf("expected latest none, got %q", latest)
+	hints := computeVersionHints(changeentry.ModuleConfig{}, nil, cl)
+	if hints.latest != "none" {
+		t.Fatalf("expected latest none, got %q", hints.latest)
 	}
-	if next != "none (no staging changes)" {
-		t.Fatalf("expected no staging next text, got %q", next)
+	if hints.next != "" {
+		t.Fatalf("expected no next version, got %q", hints.next)
 	}
 }
 
@@ -32,12 +32,12 @@ func TestComputeVersionHintsNoTagsWithStaging(t *testing.T) {
 		}},
 	}
 
-	latest, next := computeVersionHints(changeentry.ModuleConfig{TagPrefix: "msal-react-"}, nil, cl)
-	if latest != "none" {
-		t.Fatalf("expected latest none, got %q", latest)
+	hints := computeVersionHints(changeentry.ModuleConfig{TagPrefix: "msal-react-"}, nil, cl)
+	if hints.latest != "none" {
+		t.Fatalf("expected latest none, got %q", hints.latest)
 	}
-	if next != "msal-react-0.1.0" {
-		t.Fatalf("expected msal-react-0.1.0, got %q", next)
+	if hints.next != "msal-react-0.1.0" {
+		t.Fatalf("expected msal-react-0.1.0, got %q", hints.next)
 	}
 }
 
@@ -58,11 +58,11 @@ func TestComputeVersionHintsWithLatestTagAndStaging(t *testing.T) {
 		}},
 	}
 
-	latest, next := computeVersionHints(changeentry.ModuleConfig{}, tags, cl)
-	if latest != "v1.2.3" {
-		t.Fatalf("expected latest v1.2.3, got %q", latest)
+	hints := computeVersionHints(changeentry.ModuleConfig{}, tags, cl)
+	if hints.latest != "v1.2.3" {
+		t.Fatalf("expected latest v1.2.3, got %q", hints.latest)
 	}
-	if next != "v1.3.0" {
-		t.Fatalf("expected v1.3.0, got %q", next)
+	if hints.next != "v1.3.0" {
+		t.Fatalf("expected v1.3.0, got %q", hints.next)
 	}
 }

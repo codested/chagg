@@ -11,13 +11,14 @@ import (
 	"github.com/codested/chagg/internal/changeentry"
 	"github.com/codested/chagg/internal/gitutil"
 	"github.com/urfave/cli/v3"
+	"golang.org/x/term"
 )
 
 func AddCommand() *cli.Command {
 	return &cli.Command{
 		Name:      "add",
 		Aliases:   []string{"a"},
-		Usage:     "Create a new change entry",
+		Usage:     "Write a note for the next release (a change entry)",
 		ArgsUsage: "<unique-slug>",
 		Description: "Creates a new change entry file under .changes/.\n\n" +
 			"The required <unique-slug> argument is a short, descriptive identifier for this\n" +
@@ -58,7 +59,7 @@ func addAction(_ context.Context, cmd *cli.Command) error {
 		return fmt.Errorf("get working directory: %w", err)
 	}
 
-	repoRoot, hasGitRoot, err := gitutil.FindGitRoot(cwd)
+	repoRoot, err := gitutil.RequireGitRoot(cwd)
 	if err != nil {
 		return err
 	}
@@ -68,14 +69,14 @@ func addAction(_ context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	if _, statErr := os.Stat(changesDir); os.IsNotExist(statErr) {
-		return changeentry.NewValidationError("init",
-			"no .changes directory found; run 'chagg init' to set up this repository")
-	}
-
 	module, err := changeentry.ResolveModuleForChangesDir(repoRoot, changesDir)
 	if err != nil {
 		return err
+	}
+
+	if _, statErr := os.Stat(changesDir); os.IsNotExist(statErr) {
+		return changeentry.NewValidationError("init",
+			"no .changes directory found; run 'chagg init' to set up this repository")
 	}
 
 	shouldGitAdd, err := resolveGitAddBehavior(cmd)
@@ -127,7 +128,7 @@ func addAction(_ context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	if shouldGitAdd && hasGitRoot {
+	if shouldGitAdd {
 		if err := gitAddPath(repoRoot, path); err != nil {
 			return err
 		}
@@ -135,7 +136,7 @@ func addAction(_ context.Context, cmd *cli.Command) error {
 
 	if !cmd.Root().Bool("quiet") {
 		fmt.Printf("Created %s\n", path)
-		if shouldGitAdd && hasGitRoot {
+		if shouldGitAdd {
 			fmt.Printf("Staged %s\n", path)
 		}
 	}
@@ -162,11 +163,8 @@ func gitAddPath(repoRoot string, path string) error {
 	return nil
 }
 
+// isInteractiveStdin reports whether someone can answer prompts. /dev/null is a
+// character device like a terminal, but nobody types there.
 func isInteractiveStdin() bool {
-	info, err := os.Stdin.Stat()
-	if err != nil {
-		return false
-	}
-
-	return (info.Mode() & os.ModeCharDevice) != 0
+	return term.IsTerminal(int(os.Stdin.Fd()))
 }

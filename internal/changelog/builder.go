@@ -1,18 +1,23 @@
 package changelog
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/codested/chagg/internal/changeentry"
 	"github.com/codested/chagg/internal/gitutil"
 	"github.com/codested/chagg/internal/semver"
 )
+
+// ErrShallowClone says that the history needed to assign entries to releases is
+// missing.
+var ErrShallowClone = errors.New("this is a shallow clone, so chagg can't tell which release a change belongs to; " +
+	"fetch the full history with 'git fetch --unshallow --tags' (in GitHub Actions: actions/checkout with 'fetch-depth: 0')")
 
 // LoadChangeLog reads every .md file from changesDir, resolves each file's
 // version using git tags discovered at repoRoot, applies filter, and returns
@@ -20,9 +25,12 @@ import (
 //
 // When git is unavailable, all entries are assigned to the staging bucket.
 // When git is available but tag metadata cannot be read, an error is returned.
-// File-system errors are returned as-is.
+// File-system errors are returned as-is. A shallow clone is an ErrShallowClone.
 func LoadChangeLog(repoRoot string, module changeentry.ModuleConfig, filter FilterOptions) (*ChangeLog, error) {
 	slog.Info("loading changelog", "module", module.Name, "changesDir", module.ChangesDir, "tagPrefix", module.TagPrefix)
+	if gitutil.IsShallow(repoRoot) {
+		return nil, ErrShallowClone
+	}
 	tags, err := gitutil.ListSemVerTags(repoRoot, module.TagPrefix)
 	if err != nil {
 		return nil, fmt.Errorf("load version tags: %w", err)
@@ -165,10 +173,15 @@ func loadEntries(repoRoot string, module changeentry.ModuleConfig, tags []semver
 		return nil, nil, err
 	}
 
+	releases, err := LoadReleases(repoRoot, tags)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	entries := make([]EntryWithMeta, 0, len(parsed))
 	for _, p := range parsed {
 		meta, hasGit := batchMeta[p.path]
-		version := resolveVersion(p.entry, meta.AddedAt, hasGit, tags)
+		version, stable := releases.Resolve(p.entry, meta.History)
 		slog.Debug("resolved entry version", "file", filepath.Base(p.path), "version", version)
 
 		entries = append(entries, EntryWithMeta{
@@ -180,6 +193,7 @@ func loadEntries(repoRoot string, module changeentry.ModuleConfig, tags []semver
 			OriginalFilename: meta.OriginalFilename,
 			HasGit:           hasGit,
 			Version:          version,
+			StableVersion:    stable,
 		})
 	}
 
@@ -232,48 +246,13 @@ func pluralizeCount(n int, singular, plural string) string {
 	return plural
 }
 
-// resolveVersion determines which version label to assign to an entry.
-//
-// Priority:
-//  1. The entry's release: field (pinned) — matched against known tags,
-//     normalizing the "v" prefix on both sides.
-//  2. Git history: file is assigned to the earliest tag whose commit date
-//     is >= the file's add date.
-//  3. Fallback: "staging".
-func resolveVersion(entry changeentry.Entry, addedAt time.Time, hasGit bool, tags []semver.Tag) string {
-	return ResolveVersion(entry, addedAt, hasGit, tags)
-}
-
-// ResolveVersion determines the version label for an entry given its git add time.
-func ResolveVersion(entry changeentry.Entry, addedAt time.Time, hasGit bool, tags []semver.Tag) string {
-	if entry.Release != "" {
-		for _, tag := range tags {
-			if releaseMatchesTag(entry.Release, tag) {
-				return tag.Name
-			}
-		}
-		return entry.Release // pinned to a version without a matching tag yet
-	}
-
-	if !hasGit || len(tags) == 0 {
-		return "staging"
-	}
-
-	// Tags are ordered oldest → newest.
-	// The entry belongs to the first tag whose commit date is >= the file's add date.
-	for _, tag := range tags {
-		if !addedAt.After(tag.CommitDate) {
-			return tag.Name
-		}
-	}
-
-	return "staging"
-}
-
 func buildChangeLog(entries []EntryWithMeta, tags []semver.Tag, module changeentry.ModuleConfig) *ChangeLog {
 	groupMap := make(map[string][]EntryWithMeta)
 	for _, e := range entries {
 		groupMap[e.Version] = append(groupMap[e.Version], e)
+		if e.StableVersion != "" && e.StableVersion != e.Version {
+			groupMap[e.StableVersion] = append(groupMap[e.StableVersion], e)
+		}
 	}
 
 	var groups []VersionGroup
@@ -394,24 +373,6 @@ func versionMatches(a, b string) bool {
 
 func stripV(v string) string {
 	return strings.TrimPrefix(strings.TrimSpace(v), "v")
-}
-
-func releaseMatchesTag(release string, tag semver.Tag) bool {
-	trimmed := strings.TrimSpace(release)
-	if strings.EqualFold(trimmed, tag.Name) {
-		return true
-	}
-
-	if strings.EqualFold(trimmed, semverFromTag(tag.Name)) {
-		return true
-	}
-
-	releaseVersion, _, err := semver.ParseSemVersion(semverFromTag(trimmed))
-	if err != nil {
-		return false
-	}
-
-	return semver.CompareSemVersion(releaseVersion, tag.Version) == 0
 }
 
 func semverFromTag(value string) string {

@@ -38,7 +38,7 @@ func vTag(name string) semver.Tag {
 }
 
 func TestNextStagingVersionNoStaging(t *testing.T) {
-	_, _, ok := nextStagingVersion(changeentry.ModuleConfig{}, []semver.Tag{vTag("v1.0.0")}, &changelog.ChangeLog{})
+	_, _, ok := nextStableVersion(changeentry.ModuleConfig{}, []semver.Tag{vTag("v1.0.0")}, &changelog.ChangeLog{})
 	if ok {
 		t.Fatal("expected no next version without staging changes")
 	}
@@ -48,7 +48,7 @@ func TestNextStagingVersionRespectsPerEntryBump(t *testing.T) {
 	module := changeentry.ModuleConfig{Types: changeentry.DefaultTypeRegistry()}
 	cl := stagingLog(changeentry.Entry{Type: changeentry.ChangeTypeFix, Bump: changeentry.BumpLevelMajor})
 
-	v, withV, ok := nextStagingVersion(module, []semver.Tag{vTag("v1.2.3")}, cl)
+	v, withV, ok := nextStableVersion(module, []semver.Tag{vTag("v1.2.3")}, cl)
 	if !ok || v.String(withV) != "v2.0.0" {
 		t.Fatalf("expected v2.0.0, got %s (ok=%v)", v.String(withV), ok)
 	}
@@ -58,7 +58,7 @@ func TestNextStagingVersionFeatureBumpsMinorWithoutVPrefix(t *testing.T) {
 	module := changeentry.ModuleConfig{Types: changeentry.DefaultTypeRegistry()}
 	cl := stagingLog(changeentry.Entry{Type: changeentry.ChangeTypeFeature})
 
-	v, withV, ok := nextStagingVersion(module, []semver.Tag{vTag("0.14.7")}, cl)
+	v, withV, ok := nextStableVersion(module, []semver.Tag{vTag("0.14.7")}, cl)
 	if !ok || v.String(withV) != "0.15.0" {
 		t.Fatalf("expected 0.15.0, got %s", v.String(withV))
 	}
@@ -68,7 +68,7 @@ func TestNextStagingVersionWithoutTagsStartsAt010(t *testing.T) {
 	module := changeentry.ModuleConfig{Types: changeentry.DefaultTypeRegistry()}
 	cl := stagingLog(changeentry.Entry{Type: changeentry.ChangeTypeFeature})
 
-	v, withV, ok := nextStagingVersion(module, nil, cl)
+	v, withV, ok := nextStableVersion(module, nil, cl)
 	if !ok || v.String(withV) != "0.1.0" {
 		t.Fatalf("expected 0.1.0, got %s", v.String(withV))
 	}
@@ -78,32 +78,30 @@ func TestNextStagingVersionAppliesVPrefixPolicy(t *testing.T) {
 	cl := stagingLog(changeentry.Entry{Type: changeentry.ChangeTypeFix})
 
 	always := changeentry.ModuleConfig{Types: changeentry.DefaultTypeRegistry(), Release: changeentry.ReleasePolicy{VPrefix: "always"}}
-	if v, withV, _ := nextStagingVersion(always, []semver.Tag{vTag("1.0.0")}, cl); v.String(withV) != "v1.0.1" {
+	if v, withV, _ := nextStableVersion(always, []semver.Tag{vTag("1.0.0")}, cl); v.String(withV) != "v1.0.1" {
 		t.Fatalf("always: expected v1.0.1, got %s", v.String(withV))
 	}
 
 	never := changeentry.ModuleConfig{Types: changeentry.DefaultTypeRegistry(), Release: changeentry.ReleasePolicy{VPrefix: "never"}}
-	if v, withV, _ := nextStagingVersion(never, []semver.Tag{vTag("v1.0.0")}, cl); v.String(withV) != "1.0.1" {
+	if v, withV, _ := nextStableVersion(never, []semver.Tag{vTag("v1.0.0")}, cl); v.String(withV) != "1.0.1" {
 		t.Fatalf("never: expected 1.0.1, got %s", v.String(withV))
 	}
 }
 
-func TestExplicitVersionVPrefixFollowsLatestTag(t *testing.T) {
-	cases := []struct {
-		name      string
-		typedV    bool
-		latest    semver.Tag
-		hasLatest bool
-		want      bool
+func TestTagsHaveVPrefix(t *testing.T) {
+	pre := vTag("v2.0.0-beta.1")
+	for name, c := range map[string]struct {
+		tags []semver.Tag
+		want bool
 	}{
-		{"bare version, v-tagged repo", false, vTag("v1.3.0"), true, true},
-		{"bare version, plain repo", false, vTag("1.3.0"), true, false},
-		{"v version, plain repo keeps v", true, vTag("1.3.0"), true, true},
-		{"bare version, no tags", false, semver.Tag{}, false, false},
-	}
-	for _, c := range cases {
-		if got := explicitVersionVPrefix(c.typedV, c.latest, c.hasLatest); got != c.want {
-			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		"v-tagged":                     {[]semver.Tag{vTag("v1.3.0")}, true},
+		"plain":                        {[]semver.Tag{vTag("1.3.0")}, false},
+		"stable before the prerelease": {[]semver.Tag{vTag("1.3.0"), pre}, false},
+		"only a prerelease":            {[]semver.Tag{pre}, true},
+		"no tags":                      {nil, false},
+	} {
+		if got := tagsHaveVPrefix(c.tags); got != c.want {
+			t.Errorf("%s: got %v, want %v", name, got, c.want)
 		}
 	}
 }
@@ -149,8 +147,6 @@ func newTaggedRepo(t *testing.T, tag string, staging map[string]string) string {
 		t.Fatal(err)
 	}
 	writeEntry(t, changesDir, "feature__first.md", "---\ntype: feature\n---\nFirst.\n")
-	// chagg assigns entries to versions by commit date, so the two commits
-	// get dates a day apart instead of landing in the same second.
 	commit := func(msg, date string) {
 		t.Helper()
 		git("add", ".")

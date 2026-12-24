@@ -34,17 +34,19 @@ func IsWithinDir(parent, target string) bool {
 
 // RunGit runs a git command in dir with a default timeout and returns stdout.
 func RunGit(dir string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), defaultGitTimeout)
-	defer cancel()
-	return RunGitWithContext(ctx, dir, args...)
+	return runGitInput(dir, "", args...)
 }
 
-// RunGitWithContext runs a git command in dir using the provided context for
-// cancellation and deadline control.
-func RunGitWithContext(ctx context.Context, dir string, args ...string) (string, error) {
+// runGitInput is RunGit with input as git's standard input.
+func runGitInput(dir, input string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultGitTimeout)
+	defer cancel()
 	slog.Debug("git", "args", args, "dir", dir)
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
+	if input != "" {
+		cmd.Stdin = strings.NewReader(input)
+	}
 	// A hook may inherit this from its git command; our pathspecs use magic.
 	cmd.Env = append(os.Environ(), "GIT_LITERAL_PATHSPECS=0")
 	out, err := cmd.Output()
@@ -52,7 +54,13 @@ func RunGitWithContext(ctx context.Context, dir string, args ...string) (string,
 		if ctx.Err() == context.DeadlineExceeded {
 			return "", fmt.Errorf("git %s: timed out after %s", strings.Join(args, " "), defaultGitTimeout)
 		}
-		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+		// Not wrapped: git's exit code is not chagg's.
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+			if reason := strings.TrimSpace(string(exit.Stderr)); reason != "" {
+				return "", fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, reason)
+			}
+		}
+		return "", fmt.Errorf("git %s: %v", strings.Join(args, " "), err)
 	}
 	return string(out), nil
 }
@@ -70,16 +78,16 @@ func SplitLines(s string) []string {
 // When git is unavailable or the repository has no matching tags, an empty
 // slice and no error are returned.
 //
-// Tag name and date are fetched in a single git call using --format so the
-// number of subprocess invocations is O(1) instead of O(n tags).
-// %(creatordate) gives the commit author date for lightweight tags and the
-// tagger date for annotated tags; both are accurate enough for version
-// attribution ordering.
+// Everything is fetched in a single git call, so the number of subprocesses
+// does not grow with the tags. CommitDate is %(creatordate): the commit date for
+// lightweight tags and the tagger date for annotated ones. It is shown as the
+// release date and plays no part in which release an entry belongs to.
 func ListSemVerTags(repoRoot string, tagPrefix string) ([]semver.Tag, error) {
 	slog.Debug("listing semver tags", "repoRoot", repoRoot, "tagPrefix", tagPrefix)
 
-	// Fetch name and ISO-8601 date in one call, separated by a NUL-safe delimiter.
-	raw, err := RunGit(repoRoot, "tag", "-l", "--format=%(refname:short)\t%(creatordate:iso-strict)")
+	// The fields with * are about what an annotated tag points at, empty for others.
+	raw, err := RunGit(repoRoot, "tag", "-l",
+		"--format=%(refname:strip=2)\t%(creatordate:iso-strict)\t%(objecttype) %(objectname)\t%(*objecttype) %(*objectname)")
 	if err != nil {
 		slog.Debug("git tag list unavailable, proceeding without history")
 		return nil, nil // git unavailable — caller proceeds without history
@@ -87,8 +95,8 @@ func ListSemVerTags(repoRoot string, tagPrefix string) ([]semver.Tag, error) {
 
 	var tags []semver.Tag
 	for _, line := range SplitLines(raw) {
-		parts := strings.SplitN(line, "\t", 2)
-		if len(parts) != 2 {
+		parts := strings.SplitN(line, "\t", 4)
+		if len(parts) != 4 {
 			continue
 		}
 		name := strings.TrimSpace(parts[0])
@@ -112,7 +120,14 @@ func ListSemVerTags(repoRoot string, tagPrefix string) ([]semver.Tag, error) {
 			return nil, fmt.Errorf("parse date for tag %q: %w", name, parseErr)
 		}
 
-		tags = append(tags, semver.Tag{Name: name, CommitDate: t, Version: version, HasVPrefix: hasVPrefix})
+		commit, ok := strings.CutPrefix(parts[3], "commit ")
+		if !ok {
+			commit, _ = strings.CutPrefix(parts[2], "commit ")
+		}
+		if strings.Contains(commit, " ") {
+			commit = "" // a tag on something else contains no commits
+		}
+		tags = append(tags, semver.Tag{Name: name, Commit: commit, CommitDate: t, Version: version, HasVPrefix: hasVPrefix})
 	}
 
 	sort.SliceStable(tags, func(i, j int) bool {
@@ -162,7 +177,8 @@ func HasAbbreviatedVersionTags(repoRoot, tagPrefix string) (bool, error) {
 
 // FindGitRoot walks up from startPath until it finds a directory that contains a
 // ".git" entry. It returns the root path and true when found. If the filesystem
-// root is reached without finding ".git", it returns startPath and false.
+// root is reached without finding ".git", it returns that root and false; use
+// RequireGitRoot for anything that reads the repository.
 func FindGitRoot(startPath string) (string, bool, error) {
 	current, err := filepath.Abs(startPath)
 	if err != nil {
@@ -181,12 +197,33 @@ func FindGitRoot(startPath string) (string, bool, error) {
 
 		parent := filepath.Dir(current)
 		if parent == current {
-			slog.Info("no git root found, using CWD as boundary", "path", current)
+			slog.Info("no git root found", "path", current)
 			return current, false, nil
 		}
 		current = parent
 	}
 }
+
+// RequireGitRoot is FindGitRoot with an error outside a Git repository.
+func RequireGitRoot(startPath string) (string, error) {
+	root, ok, err := FindGitRoot(startPath)
+	if err == nil && !ok {
+		err = ErrNotARepository
+	}
+	return root, err
+}
+
+// ErrNotARepository says that a command ran outside a Git repository.
+var ErrNotARepository error = notARepositoryError{}
+
+type notARepositoryError struct{}
+
+func (notARepositoryError) Error() string {
+	return "not inside a Git repository; change to one, or create one with 'git init'"
+}
+
+// ExitCode is the exit code for invalid input.
+func (notARepositoryError) ExitCode() int { return 2 }
 
 // FindAllChangesDirs recursively finds all ".changes" directories under root.
 // It does not recurse into ".git" directories or into ".changes" directories

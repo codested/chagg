@@ -107,7 +107,7 @@ func RenderLog(cl *ChangeLog, baseDir string, previewMaxLen int, w io.Writer) er
 // LogHints contains version hint metadata for log JSON output.
 type LogHints struct {
 	LatestTag string
-	NextTag   string
+	NextTag   string // "" without staging changes; null in the output
 }
 
 // ── Shared JSON types and builder ─────────────────────────────────────────────
@@ -248,7 +248,7 @@ func RenderLogJSON(cl *ChangeLog, repoRoot string, hints *LogHints, w io.Writer)
 		SchemaVersion int         `json:"schema_version"`
 		Module        string      `json:"module"`
 		LatestTag     string      `json:"latest_tag,omitempty"`
-		NextTag       string      `json:"next_tag,omitempty"`
+		NextTag       any         `json:"next_tag,omitempty"` // left out without hints
 		Groups        []jsonGroup `json:"groups"`
 	}
 
@@ -256,7 +256,11 @@ func RenderLogJSON(cl *ChangeLog, repoRoot string, hints *LogHints, w io.Writer)
 	doc := jsonDocument{SchemaVersion: 1, Module: cl.Module.Name, Groups: result.Groups}
 	if hints != nil {
 		doc.LatestTag = hints.LatestTag
-		doc.NextTag = hints.NextTag
+		var next *string
+		if hints.NextTag != "" {
+			next = &hints.NextTag
+		}
+		doc.NextTag = next
 	}
 	encoder := json.NewEncoder(w)
 	encoder.SetIndent("", "  ")
@@ -287,6 +291,7 @@ func RenderJSON(cl *ChangeLog, repoRoot string, baseDir string, w io.Writer) err
 		Module        string         `json:"module"`
 		Groups        []jsonGroup    `json:"groups"`
 		Resources     []jsonResource `json:"resources,omitempty"`
+		ReleaseRule   *ReleaseRule   `json:"release_rule,omitempty"`
 	}
 
 	result := buildJSONGroups(cl, repoRoot, baseDir)
@@ -295,6 +300,7 @@ func RenderJSON(cl *ChangeLog, repoRoot string, baseDir string, w io.Writer) err
 		Module:        cl.Module.Name,
 		Groups:        result.Groups,
 		Resources:     result.Resources,
+		ReleaseRule:   cl.ReleaseRule,
 	}
 	encoder := json.NewEncoder(w)
 	encoder.SetIndent("", "  ")

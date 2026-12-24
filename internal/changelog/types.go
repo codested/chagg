@@ -20,6 +20,11 @@ type EntryWithMeta struct {
 	OriginalFilename string    // filename at first introduction
 	HasGit           bool      // false when the file is untracked or git is unavailable
 	Version          string    // "staging" or a version tag name / pinned release value
+
+	// StableVersion is the first stable release with this entry. It differs from
+	// Version for an entry that was in a prerelease before, and is empty while
+	// only prereleases, or none, have it.
+	StableVersion string
 }
 
 func (e EntryWithMeta) ID() string {
@@ -124,6 +129,20 @@ func (g VersionGroup) VersionTitle() string {
 	return strings.TrimPrefix(g.Version, "v")
 }
 
+// IsPreRelease reports whether this group is a tagged prerelease.
+func (g VersionGroup) IsPreRelease() bool {
+	return g.Tag != nil && g.Tag.Version.IsPreRelease()
+}
+
+// Entries returns the entries of all types.
+func (g VersionGroup) Entries() []EntryWithMeta {
+	var entries []EntryWithMeta
+	for _, tg := range g.TypeGroups {
+		entries = append(entries, tg.Entries...)
+	}
+	return entries
+}
+
 // FormattedDate returns the tag date as an RFC 3339 timestamp, or an empty
 // string when the date is unknown.
 func (g VersionGroup) FormattedDate() string {
@@ -144,10 +163,39 @@ func (g VersionGroup) TotalEntries() int {
 
 // ChangeLog is the full ordered set of version groups.
 // Groups are ordered: staging first (when present), then newest tag → oldest.
+// The group of a stable release also has the entries of its prereleases, which
+// keep their own groups.
 type ChangeLog struct {
 	Module         changeentry.ModuleConfig
 	InvalidEntries []InvalidEntry
 	Groups         []VersionGroup
+
+	// ReleaseRule is set when the caller wants it in the JSON output.
+	ReleaseRule *ReleaseRule
+}
+
+// ReleaseRule says how `chagg release` names the tag of any version at one
+// commit: TagPrefix, "v" with VPrefix, version. chagg-service creates release
+// tags from it, so it holds results, never settings to interpret.
+type ReleaseRule struct {
+	Commit    string `json:"commit"`
+	TagPrefix string `json:"tag_prefix"`
+	VPrefix   bool   `json:"v_prefix"`
+	// CreateTag is false when the config forbids chagg to create release tags.
+	CreateTag bool `json:"create_tag"`
+	// AliasTags is true when a release also moves its X and X.Y tags.
+	AliasTags bool `json:"alias_tags"`
+	// LatestStableTag is null without a stable release. A newer one can change
+	// VPrefix without a new commit.
+	LatestStableTag *string           `json:"latest_stable_tag"`
+	Config          ReleaseRuleConfig `json:"config"`
+}
+
+// ReleaseRuleConfig is the config file the rule was read from. Without one,
+// Blob is null and Path the name `chagg init` would give it.
+type ReleaseRuleConfig struct {
+	Path string  `json:"path"`
+	Blob *string `json:"blob"`
 }
 
 type InvalidEntry struct {

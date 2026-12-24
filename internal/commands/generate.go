@@ -75,7 +75,7 @@ func generateAction(_ context.Context, cmd *cli.Command) error {
 		return fmt.Errorf("get working directory: %w", err)
 	}
 
-	repoRoot, _, err := gitutil.FindGitRoot(cwd)
+	repoRoot, err := gitutil.RequireGitRoot(cwd)
 	if err != nil {
 		return err
 	}
@@ -101,6 +101,7 @@ func generateAction(_ context.Context, cmd *cli.Command) error {
 		return loadErr
 	}
 
+	all := cl
 	cl = changelog.ApplyVersionFilter(cl, changelog.VersionFilterOptions{
 		N:           cmd.Int("n"),
 		ShowStaging: cmd.Bool("show-staging"),
@@ -113,8 +114,14 @@ func generateAction(_ context.Context, cmd *cli.Command) error {
 	case "markdown":
 		return changelog.RenderMarkdown(cl, cwd, os.Stdout)
 	case "json":
-		if err := annotateGenerateStaging(cl, repoRoot, module, filter); err != nil {
+		if err := annotateGenerateStaging(cl, all, repoRoot, module, filter); err != nil {
 			return err
+		}
+		if cmd.Bool("show-staging") {
+			cl.ReleaseRule, err = resolveReleaseRule(repoRoot, module)
+			if err != nil {
+				return err
+			}
 		}
 		return changelog.RenderJSON(cl, repoRoot, cwd, os.Stdout)
 	default:
@@ -124,16 +131,10 @@ func generateAction(_ context.Context, cmd *cli.Command) error {
 
 // annotateGenerateStaging adds the next release version to the staging group
 // of cl (next_version / next_tag in the JSON output), so consumers such as
-// chagg-service can offer it without repeating the version rules. The
-// version is computed from all staging changes, even when filters are set.
-func annotateGenerateStaging(cl *changelog.ChangeLog, repoRoot string, module changeentry.ModuleConfig, filter changelog.FilterOptions) error {
-	hasStaging := false
-	for _, g := range cl.Groups {
-		if g.IsStaging() && g.TotalEntries() > 0 {
-			hasStaging = true
-		}
-	}
-	if !hasStaging {
+// chagg-service can offer it without repeating the version rules. all is the
+// changelog with all releases, loaded with filter.
+func annotateGenerateStaging(cl, all *changelog.ChangeLog, repoRoot string, module changeentry.ModuleConfig, filter changelog.FilterOptions) error {
+	if stagingCount(cl) == 0 {
 		return nil
 	}
 
@@ -142,16 +143,21 @@ func annotateGenerateStaging(cl *changelog.ChangeLog, repoRoot string, module ch
 		return err
 	}
 
-	full := cl
-	if filter != (changelog.FilterOptions{}) {
-		full, err = changelog.LoadChangeLog(repoRoot, module, changelog.FilterOptions{})
-		if err != nil {
-			return err
-		}
+	full, err := withoutFilter(all, repoRoot, module, filter)
+	if err != nil {
+		return err
 	}
-
 	annotateStagingVersion(cl, full, module, tags)
 	return nil
+}
+
+// withoutFilter returns cl, loaded with filter, with the entries that filter
+// left out.
+func withoutFilter(cl *changelog.ChangeLog, repoRoot string, module changeentry.ModuleConfig, filter changelog.FilterOptions) (*changelog.ChangeLog, error) {
+	if filter == (changelog.FilterOptions{}) {
+		return cl, nil
+	}
+	return changelog.LoadChangeLog(repoRoot, module, changelog.FilterOptions{})
 }
 
 func validateGenerateFlags(cmd *cli.Command) error {

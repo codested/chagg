@@ -14,7 +14,19 @@ import (
 )
 
 func main() {
-	cmd := &cli.Command{
+	if err := newApp().Run(context.Background(), os.Args); err != nil {
+		exitCode := changeentry.ExitCodeGeneral
+		if codedErr, ok := errors.AsType[changeentry.CodedError](err); ok {
+			exitCode = codedErr.ExitCode()
+		}
+
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		os.Exit(exitCode)
+	}
+}
+
+func newApp() *cli.Command {
+	app := &cli.Command{
 		Name:    "chagg",
 		Usage:   "A modern release-note workflow tool",
 		Version: version.Full(),
@@ -62,13 +74,32 @@ func main() {
 		},
 	}
 
-	if err := cmd.Run(context.Background(), os.Args); err != nil {
-		exitCode := changeentry.ExitCodeGeneral
-		if codedErr, ok := errors.AsType[changeentry.CodedError](err); ok {
-			exitCode = codedErr.ExitCode()
+	// Without an action the library answers an unknown command with its own exit
+	// code, 3, which means a conflict here.
+	app.Action = func(ctx context.Context, cmd *cli.Command) error {
+		if cmd.Args().Present() {
+			return unknownCommand(cmd, cmd.Args().First())
 		}
-
-		_, _ = fmt.Fprintln(os.Stderr, err)
-		os.Exit(exitCode)
+		return cli.ShowRootCommandHelp(cmd)
 	}
+	setUsageErrors(app)
+	return app
+}
+
+// setUsageErrors makes wrong flags and commands validation errors in cmd and all
+// commands below it.
+func setUsageErrors(cmd *cli.Command) {
+	cmd.OnUsageError = func(_ context.Context, cmd *cli.Command, err error, _ bool) error {
+		return changeentry.NewValidationError("", fmt.Sprintf("%v\nRun '%s --help' for the flags and commands.", err, cmd.FullName()))
+	}
+	cmd.CommandNotFound = func(_ context.Context, cmd *cli.Command, name string) {
+		cli.HandleExitCoder(unknownCommand(cmd, name))
+	}
+	for _, sub := range cmd.Commands {
+		setUsageErrors(sub)
+	}
+}
+
+func unknownCommand(cmd *cli.Command, name string) error {
+	return changeentry.NewValidationError("", fmt.Sprintf("unknown command %q\nRun '%s --help' for the flags and commands.", name, cmd.FullName()))
 }

@@ -8,11 +8,11 @@ import (
 	"time"
 )
 
-// Tag represents a SemVer git tag together with the author date of its
-// tagged commit. That date is used to decide which version window a
-// change file falls into.
+// Tag represents a SemVer git tag: the commit it points at decides which change
+// entries the release contains, CommitDate is the release date shown.
 type Tag struct {
 	Name       string
+	Commit     string // hash of the tagged commit
 	CommitDate time.Time
 	Version    SemVersion
 	HasVPrefix bool
@@ -225,4 +225,9 @@ func LatestStable(tags []Tag) (Tag, bool) {
 	}
 
 	return Tag{}, false
+}
+
+// Core returns the version without pre-release and build metadata.
+func (v SemVersion) Core() SemVersion {
+	return SemVersion{Major: v.Major, Minor: v.Minor, Patch: v.Patch}
 }

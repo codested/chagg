@@ -62,7 +62,7 @@ func releaseAction(_ context.Context, cmd *cli.Command) error {
 		return fmt.Errorf("get working directory: %w", err)
 	}
 
-	repoRoot, _, err := gitutil.FindGitRoot(cwd)
+	repoRoot, err := gitutil.RequireGitRoot(cwd)
 	if err != nil {
 		return err
 	}
@@ -100,50 +100,51 @@ func releaseAction(_ context.Context, cmd *cli.Command) error {
 		}
 	}
 
-	cl, err := changelog.LoadChangeLog(repoRoot, module, changelog.FilterOptions{})
+	version, err := parseVersionRequest(cmd.Args().Get(0), cmd.String("pre"), cmd.String("build"))
 	if err != nil {
 		return err
 	}
 
-	staging := changelog.StagingOnly(cl)
-	if len(staging.Groups) == 0 || staging.Groups[0].TotalEntries() == 0 {
-		if !quiet {
-			fmt.Println("No staging changes found. Nothing to release.")
-		}
-		return nil
+	cl, err := changelog.LoadChangeLog(repoRoot, module, changelog.FilterOptions{})
+	if err != nil {
+		return err
 	}
 
 	tags, err := gitutil.ListSemVerTags(repoRoot, module.TagPrefix)
 	if err != nil {
 		return err
 	}
-
-	preReleaseLabel := strings.TrimSpace(cmd.String("pre"))
-	if preReleaseLabel != "" && !semverIdentifierPattern.MatchString(preReleaseLabel) {
-		return changeentry.NewValidationError("pre", "--pre must contain only [0-9A-Za-z.-]")
+	// Also without new entries: asked for again, a version is not created.
+	if version.explicit != nil && version.preLabel == "" && !mode.versionOnly {
+		explicit := *version.explicit
+		if version.build != "" {
+			explicit.Build = version.build
+		}
+		withV := releaseVPrefix(module, tags, version.withV)
+		if err := ensureNewTag(repoRoot, module.TagPrefix+explicit.String(withV)); err != nil {
+			return err
+		}
 	}
 
-	buildMetadata := strings.TrimSpace(cmd.String("build"))
-	if buildMetadata != "" && !semverIdentifierPattern.MatchString(buildMetadata) {
-		return changeentry.NewValidationError("build", "--build must contain only [0-9A-Za-z.-]")
+	// A stable release takes everything no stable release has, so also what was
+	// only in prereleases.
+	unreleased, bases := unreleasedEntries(cl)
+	staging := stagingCount(cl)
+	if len(unreleased) == 0 {
+		mode.info(quiet, "No staging changes found. Nothing to release.\n")
+		return nil
 	}
-
-	latestTag, hasStableTag := semver.LatestStable(tags)
 
 	var nextVersion semver.SemVersion
-	withVPrefix := true
+	var withVPrefix bool
+	_, hasStableTag := semver.LatestStable(tags)
 
-	explicitVersion := strings.TrimSpace(cmd.Args().Get(0))
-
-	if explicitVersion != "" {
-		var parseErr error
-		nextVersion, withVPrefix, parseErr = parseExplicitVersion(explicitVersion)
-		if parseErr != nil {
-			return parseErr
-		}
-		withVPrefix = explicitVersionVPrefix(withVPrefix, latestTag, hasStableTag)
-	} else if !hasStableTag {
-		enteredVersion, promptErr := promptFirstVersion(os.Stdin, os.Stdout, isInteractiveStdin())
+	if version.explicit != nil {
+		nextVersion = *version.explicit
+		withVPrefix = releaseVPrefix(module, tags, version.withV)
+	} else if !hasStableTag && len(bases) == 0 {
+		// Asked on stderr: stdout may be only the version.
+		enteredVersion, promptErr := promptFirstVersion(os.Stdin, os.Stderr, isInteractiveStdin(), quiet)
 		if promptErr != nil {
 			return promptErr
 		}
@@ -153,21 +154,23 @@ func releaseAction(_ context.Context, cmd *cli.Command) error {
 			return changeentry.NewValidationError("version", fmt.Sprintf("invalid SemVer version: %q", enteredVersion))
 		}
 		nextVersion = parsedVersion
-		withVPrefix = hasVP
+		withVPrefix = releaseVPrefix(module, tags, hasVP)
 	} else {
-		nextVersion, withVPrefix, _ = nextStagingVersion(module, tags, cl)
+		nextVersion, withVPrefix, _ = nextStableVersion(module, tags, cl)
 	}
 
-	// Apply release.v-prefix policy override ("auto" keeps the value from tag
-	// history or user input).
-	withVPrefix = applyVPrefixPolicy(module.Release.VPrefix, withVPrefix)
-
-	if preReleaseLabel != "" {
-		nextVersion = semver.NextPreReleaseLabelVersion(nextVersion, preReleaseLabel, tags)
+	if version.preLabel != "" {
+		nextVersion = semver.NextPreReleaseLabelVersion(nextVersion, version.preLabel, tags)
+		// Another number of a channel needs something new. The first one may
+		// have the same changes as another channel, such as rc.1 after beta.3.
+		if staging == 0 && nextVersion.PreRelease != version.preLabel+".1" {
+			mode.info(quiet, "No changes since the last %s prerelease. Nothing to release.\n", version.preLabel)
+			return nil
+		}
 	}
 
-	if buildMetadata != "" {
-		nextVersion.Build = buildMetadata
+	if version.build != "" {
+		nextVersion.Build = version.build
 	}
 
 	versionText := nextVersion.String(withVPrefix)
@@ -176,6 +179,10 @@ func releaseAction(_ context.Context, cmd *cli.Command) error {
 	if mode.versionOnly {
 		fmt.Println(versionText)
 		return nil
+	}
+
+	if err := ensureNewTag(repoRoot, tagName); err != nil {
+		return err
 	}
 
 	// Determine alias tags (before dryRun block so dry-run can report them too).
@@ -193,10 +200,10 @@ func releaseAction(_ context.Context, cmd *cli.Command) error {
 		minorAlias = fmt.Sprintf("%s%s%d.%d", module.TagPrefix, vStr, nextVersion.Major, nextVersion.Minor)
 	}
 
-	entryCount := staging.Groups[0].TotalEntries()
+	content := releaseContent(nextVersion.IsPreRelease(), staging, len(unreleased))
 	if mode.dryRun {
 		if !quiet {
-			fmt.Printf("Dry-run: would create local tag %s%s from %d staging %s.\n", tagName, moduleClause(module.Name), entryCount, pluralize(entryCount, "entry", "entries"))
+			fmt.Printf("Dry-run: would create local tag %s%s from %s.\n", tagName, moduleClause(module.Name), content)
 			if majorAlias != "" {
 				fmt.Printf("Dry-run: would create/update alias tags %s and %s.\n", majorAlias, minorAlias)
 			}
@@ -208,9 +215,6 @@ func releaseAction(_ context.Context, cmd *cli.Command) error {
 	}
 
 	if err = createLocalTag(repoRoot, tagName); err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "already exists") {
-			return changeentry.NewConflictError(fmt.Sprintf("tag already exists: %s", tagName))
-		}
 		return err
 	}
 
@@ -225,7 +229,7 @@ func releaseAction(_ context.Context, cmd *cli.Command) error {
 	}
 
 	if !quiet {
-		fmt.Printf("Created local tag %s%s from %d staging %s.\n", tagName, moduleClause(module.Name), entryCount, pluralize(entryCount, "entry", "entries"))
+		fmt.Printf("Created local tag %s%s from %s.\n", tagName, moduleClause(module.Name), content)
 		if majorAlias != "" {
 			fmt.Printf("Created/updated alias tags %s and %s.\n", majorAlias, minorAlias)
 		}
@@ -233,7 +237,7 @@ func releaseAction(_ context.Context, cmd *cli.Command) error {
 
 	if mode.pushTag {
 		if err := pushTag(repoRoot, tagName); err != nil {
-			return err
+			return fmt.Errorf("the tag %[1]s was created but not pushed: %[2]w\n\nPush it with 'git push origin %[1]s', or remove it with 'git tag -d %[1]s'", tagName, err)
 		}
 		if majorAlias != "" {
 			if err := pushTagForce(repoRoot, majorAlias); err != nil {
@@ -258,6 +262,18 @@ func releaseAction(_ context.Context, cmd *cli.Command) error {
 	}
 
 	return nil
+}
+
+// releaseContent describes the entries of a release for its messages.
+func releaseContent(isPreRelease bool, staging, unreleased int) string {
+	if isPreRelease && staging == 0 {
+		return "the entries of the last prerelease"
+	}
+	if isPreRelease || staging == unreleased {
+		return fmt.Sprintf("%d staging %s", staging, pluralize(staging, "entry", "entries"))
+	}
+	return fmt.Sprintf("%d %s, %d of them from prereleases",
+		unreleased, pluralize(unreleased, "entry", "entries"), unreleased-staging)
 }
 
 type releaseMode struct {
@@ -298,22 +314,27 @@ func applyConfigPushOverride(cmd *cli.Command, mode *releaseMode, policy changee
 	}
 }
 
+// info prints a message that is not the result. With --version-only stdout has
+// the version and nothing else.
+func (m releaseMode) info(quiet bool, format string, args ...any) {
+	if quiet {
+		return
+	}
+	w := os.Stdout
+	if m.versionOnly {
+		w = os.Stderr
+	}
+	_, _ = fmt.Fprintf(w, format, args...)
+}
+
 func (m releaseMode) requiresGitWrites() bool {
 	return m.willCreateTag || m.pushTag
 }
 
-func detectBumpLevel(group changelog.VersionGroup, registry changeentry.TypeRegistry) int {
+func detectBumpLevel(entries []changelog.EntryWithMeta, registry changeentry.TypeRegistry) int {
 	level := semver.BumpPatch
-	for _, tg := range group.TypeGroups {
-		for _, entry := range tg.Entries {
-			entryLevel := effectiveBumpInt(entry.Entry, registry)
-			if entryLevel > level {
-				level = entryLevel
-				if level == semver.BumpMajor {
-					return semver.BumpMajor
-				}
-			}
-		}
+	for _, entry := range entries {
+		level = max(level, effectiveBumpInt(entry.Entry, registry))
 	}
 	return level
 }
@@ -336,10 +357,12 @@ func effectiveBumpInt(entry changeentry.Entry, registry changeentry.TypeRegistry
 	}
 }
 
-func promptFirstVersion(input *os.File, output *os.File, interactive bool) (string, error) {
-	const defaultVersion = "0.1.0"
+func promptFirstVersion(input *os.File, output *os.File, interactive, quiet bool) (string, error) {
+	const defaultVersion = defaultInitialVersion
 	if !interactive {
-		_, _ = fmt.Fprintf(output, "No stable SemVer tag found. Using default initial release version %s (non-interactive).\n", defaultVersion)
+		if !quiet {
+			_, _ = fmt.Fprintf(output, "No stable SemVer tag found. Using default initial release version %s (non-interactive).\n", defaultVersion)
+		}
 		return defaultVersion, nil
 	}
 
@@ -362,6 +385,13 @@ func promptFirstVersion(input *os.File, output *os.File, interactive bool) (stri
 	return trimmed, nil
 }
 
+func ensureNewTag(repoRoot, tagName string) error {
+	if _, err := gitutil.RunGit(repoRoot, "rev-parse", "--quiet", "--verify", "refs/tags/"+tagName); err == nil {
+		return changeentry.NewConflictError(fmt.Sprintf("tag already exists: %s", tagName))
+	}
+	return nil
+}
+
 func createLocalTag(repoRoot string, version string) error {
 	if _, err := gitutil.RunGit(repoRoot, "tag", version); err != nil {
 		return fmt.Errorf("create git tag %s: %w", version, err)
@@ -370,10 +400,8 @@ func createLocalTag(repoRoot string, version string) error {
 }
 
 func pushTag(repoRoot string, version string) error {
-	if _, err := gitutil.RunGit(repoRoot, "push", "origin", version); err != nil {
-		return fmt.Errorf("push git tag %s: %w", version, err)
-	}
-	return nil
+	_, err := gitutil.RunGit(repoRoot, "push", "origin", version)
+	return err
 }
 
 // resolveAliasTags returns true when alias (major and major.minor) tags
@@ -445,33 +473,45 @@ func ensureCleanWorkingTree(repoRoot string) error {
 	return nil
 }
 
-// explicitVersionVPrefix decides the v-prefix for an explicit version under
-// the "auto" policy: a version typed with a "v" keeps it; a bare version
-// follows the latest stable tag, so `chagg release 1.4.0` in a repository
-// tagged v1.3.0 creates v1.4.0 (as `chagg release` without a version would).
-func explicitVersionVPrefix(typedWithV bool, latest semver.Tag, hasLatest bool) bool {
-	if typedWithV || !hasLatest {
-		return typedWithV
-	}
-	return latest.HasVPrefix
+// versionRequest is the version asked for with an argument, --pre and --build.
+type versionRequest struct {
+	explicit *semver.SemVersion // nil: computed from the entries
+	withV    bool               // explicit was typed with "v"
+	preLabel string
+	build    string
 }
 
-// parseExplicitVersion parses a user-supplied version string and returns
-// only the base version (major.minor.patch). Pre-release and build metadata
-// from the input are intentionally stripped because they are controlled by
-// the --pre and --build flags.
-func parseExplicitVersion(raw string) (semver.SemVersion, bool, error) {
-	parsed, hasVPrefix, err := semver.ParseSemVersion(raw)
-	if err != nil {
-		return semver.SemVersion{}, false, changeentry.NewValidationError(
-			"version", fmt.Sprintf("invalid SemVer version: %q", raw),
-		)
+// parseVersionRequest reads an explicit version, which may be a prerelease such
+// as 1.0.0-beta.1, and the --pre and --build flags. One part given twice is an
+// error. A version typed without "v" follows the tags of the repository: with
+// v1.3.0 in it, 1.4.0 creates v1.4.0.
+func parseVersionRequest(version, pre, build string) (versionRequest, error) {
+	req := versionRequest{preLabel: strings.TrimSpace(pre), build: strings.TrimSpace(build)}
+	if req.preLabel != "" && !semverIdentifierPattern.MatchString(req.preLabel) {
+		return req, changeentry.NewValidationError("pre", "--pre must contain only [0-9A-Za-z.-]")
 	}
-	return semver.SemVersion{
-		Major: parsed.Major,
-		Minor: parsed.Minor,
-		Patch: parsed.Patch,
-	}, hasVPrefix, nil
+	if req.build != "" && !semverIdentifierPattern.MatchString(req.build) {
+		return req, changeentry.NewValidationError("build", "--build must contain only [0-9A-Za-z.-]")
+	}
+
+	version = strings.TrimSpace(version)
+	if version == "" {
+		return req, nil
+	}
+	parsed, withV, err := semver.ParseSemVersion(version)
+	if err != nil {
+		return req, changeentry.NewValidationError("version", fmt.Sprintf("invalid SemVer version: %q", version))
+	}
+	if parsed.PreRelease != "" && req.preLabel != "" {
+		return req, changeentry.NewValidationError("version",
+			fmt.Sprintf("%s is a prerelease already; leave out --pre", version))
+	}
+	if parsed.Build != "" && req.build != "" {
+		return req, changeentry.NewValidationError("version",
+			fmt.Sprintf("%s has build metadata already; leave out --build", version))
+	}
+	req.explicit, req.withV = &parsed, withV
+	return req, nil
 }
 
 func pluralize(n int, singular string, plural string) string {

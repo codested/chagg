@@ -65,7 +65,7 @@ func TestCheckFilesGlobExpansion(t *testing.T) {
 	defer os.Chdir(old)  //nolint:errcheck
 	os.Chdir(changesDir) //nolint:errcheck
 
-	if err := checkFiles([]string{"*.md"}, root, false, "text"); err != nil {
+	if err := checkFiles([]string{"*.md"}, root, "text"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }

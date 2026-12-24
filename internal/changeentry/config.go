@@ -242,8 +242,11 @@ func ResolveModuleForChangesDir(repoRoot string, changesDir string) (ModuleConfi
 				return ModuleConfig{}, err
 			}
 		} else if hasExplicitModules(repoCfg) {
-			return ModuleConfig{}, NewValidationError("config",
-				fmt.Sprintf("no module in %s matches changes directory %s", configName, absChangesDir))
+			dirs := make([]string, 0, len(repoCfg.Modules))
+			for _, m := range repoCfg.Modules {
+				dirs = append(dirs, filepath.Join(absRepoRoot, strings.TrimSpace(m.ChangesDir)))
+			}
+			return ModuleConfig{}, pickModuleError(absRepoRoot, absChangesDir, dirs, repoCfg.Modules)
 		} else {
 			if err := validateInferredLayout(repoRoot, absChangesDir); err != nil {
 				return ModuleConfig{}, err
@@ -349,12 +352,55 @@ func validateInferredLayout(repoRoot string, absChangesDir string) error {
 		return err
 	}
 	if !containsSamePath(discoveredDirs, absChangesDir) {
+		if _, statErr := os.Stat(absChangesDir); len(discoveredDirs) > 0 && os.IsNotExist(statErr) &&
+			samePath(absChangesDir, filepath.Join(repoRoot, ".changes")) {
+			return pickModuleError(repoRoot, absChangesDir, discoveredDirs, nil)
+		}
 		discoveredDirs = append(discoveredDirs, absChangesDir)
 	}
 	if err := validateNoMixedRootAndNested(repoRoot, discoveredDirs); err != nil {
 		return err
 	}
 	return validateInferredModuleNames(repoRoot, discoveredDirs)
+}
+
+// pickModuleError says that changesDir belongs to none of the modules, whose
+// changes directories are dirs, and how to run chagg for one of them. configured
+// are the modules of the config, in the order of dirs, or none.
+func pickModuleError(repoRoot, changesDir string, dirs []string, configured []RawModule) error {
+	rel := func(path string) string {
+		if r, err := filepath.Rel(repoRoot, path); err == nil {
+			return filepath.ToSlash(r)
+		}
+		return path
+	}
+
+	message := "this repository has several modules. Run chagg in the directory of one of them"
+	if len(dirs) == 1 {
+		message = "this directory belongs to no module. Run chagg in the directory of the module"
+	}
+	if _, err := os.Stat(changesDir); err == nil {
+		message = rel(changesDir) + " belongs to no module in the config. Add it there, or run chagg in the directory of a module"
+	}
+	var b strings.Builder
+	b.WriteString(message + " (paths are from the repository root):")
+	for i, dir := range dirs {
+		name, _ := inferModuleIdentity(repoRoot, dir)
+		if i < len(configured) && strings.TrimSpace(configured[i].Name) != "" {
+			name = strings.TrimSpace(configured[i].Name)
+		}
+		if name == "" {
+			name = "root module"
+		}
+		fmt.Fprintf(&b, "\n  %s: %s", name, rel(filepath.Dir(dir)))
+		if _, err := os.Stat(dir); os.IsNotExist(err) {
+			fmt.Fprintf(&b, " (create the folder %s first)", rel(dir))
+		}
+	}
+	if len(configured) == 0 {
+		b.WriteString("\nTo start another module, create a .changes folder in its directory first.")
+	}
+	return NewValidationError("", b.String())
 }
 
 // buildModuleConfig assembles a ModuleConfig from its resolved parts.
@@ -482,6 +528,16 @@ func resolveConfigPath(repoRoot string) (string, bool, error) {
 				strings.Join(names, ", "), strings.Join(ConfigFileNames, ", ")))
 	}
 	return found[0], true, nil
+}
+
+// RepoConfigName returns the name of the repository's config file, and false
+// when it has none.
+func RepoConfigName(repoRoot string) (string, bool, error) {
+	path, ok, err := resolveConfigPath(repoRoot)
+	if !ok || err != nil {
+		return "", false, err
+	}
+	return filepath.Base(path), true, nil
 }
 
 func resolveUserConfigPath() (string, bool, error) {
