@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write # lets chagg see which repository the job belongs to
 
 jobs:
   sync:
@@ -17,4 +18,4 @@ jobs:
           fetch-depth: 0
       - uses: codested/chagg-github-actions/sync@0
         with:
-          api_key: ${{ secrets.CHAGG_API_KEY }}
+          github_app: true

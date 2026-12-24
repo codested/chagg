@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write # lets chagg see which repository the job belongs to
 
 jobs:
   release:
@@ -37,26 +38,12 @@ jobs:
         run: |
           "$RUNNER_TEMP/chagg-release" generate -n 1 --show-staging false | tail -n +3 > release-notes.md
 
-      - name: Upload changelog to chagg service
-        env:
-          CHAGG_API_KEY: ${{ secrets.CHAGG_API_KEY }}
-        # The chagg service is not part of the release: warn, never fail.
-        # (A step's own env isn't visible to its `if`, so the check lives here.)
-        run: |
-          if [ -z "$CHAGG_API_KEY" ]; then echo "CHAGG_API_KEY not set, skipping upload"; exit 0; fi
-          "$RUNNER_TEMP/chagg-release" generate -n 1 --format json > "$RUNNER_TEMP/chagg-upload.json"
-          HTTP_CODE=$(curl -sS -o "$RUNNER_TEMP/chagg-response.json" -w '%{http_code}' --max-time 60 \
-            -X POST \
-            -H 'Content-Type: application/json' \
-            -H "Authorization: Bearer $CHAGG_API_KEY" \
-            --data "@$RUNNER_TEMP/chagg-upload.json" \
-            https://api.chagg.dev/changelogs) || HTTP_CODE="000"
-          if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
-            echo "Uploaded changelog to https://api.chagg.dev"
-          else
-            echo "::warning title=chagg upload failed::Could not upload the changelog (HTTP $HTTP_CODE)."
-            cat "$RUNNER_TEMP/chagg-response.json" 2>/dev/null || true
-          fi
+      # chagg being down is only a warning, never a failure.
+      - name: Upload the release to chagg
+        uses: codested/chagg-github-actions/release@0
+        continue-on-error: true
+        with:
+          github_app: true
 
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
