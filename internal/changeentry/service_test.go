@@ -3,6 +3,7 @@ package changeentry
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -380,5 +381,30 @@ func TestCreateChangeReturnsValidationErrorWhenPathMissingNonInteractive(t *test
 
 	if !strings.Contains(validationErr.Error(), "path") {
 		t.Fatalf("expected path validation error, got %q", validationErr.Error())
+	}
+}
+
+// When the input ends, prompts continue as with --no-prompt.
+func TestCreateChangeEndOfInput(t *testing.T) {
+	module := ModuleConfig{ChangesDir: t.TempDir(), Types: DefaultTypeRegistry()}
+	defaults := Defaults{Audience: []string{"public"}, Rank: 3}
+	for input, target := range map[string]string{"": "", "\n": "", "nope\n": "x", "nope": "x"} {
+		_, want := CreateChange(module, target, Params{}, strings.NewReader(input), io.Discard, false)
+		_, got := CreateChange(module, target, Params{}, strings.NewReader(input), io.Discard, true)
+		if got == nil || got.Error() != want.Error() {
+			t.Errorf("%q: got %v, want %v", input, got, want)
+		}
+	}
+
+	path, err := CreateChange(module, "fix__a", Params{
+		BumpSet: true, AudienceSet: true, RankSet: true, IssueSet: true, ReleaseSet: true, Defaults: defaults,
+	}, strings.NewReader("huge\n"), io.Discard, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, _ := os.ReadFile(path)
+	entry, errs := ParseEntry(string(content), path, module)
+	if len(errs) > 0 || entry.Bump != "" || entry.Rank != 3 || len(entry.Audience) != 1 || entry.Audience[0] != "public" {
+		t.Fatalf("got %+v, %v", entry, errs)
 	}
 }

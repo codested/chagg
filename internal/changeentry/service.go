@@ -122,12 +122,16 @@ func resolveTargetPathArg(targetArg string, reader *bufio.Reader, output io.Writ
 		return trimmedTarget, nil
 	}
 
+	required := NewValidationError("path", "missing target path (example: chagg add auth/new-login)")
 	if !interactive {
-		return "", NewValidationError("path", "missing target path (example: chagg add auth/new-login)")
+		return "", required
 	}
 
 	for {
 		value, err := promptString(reader, output, "Path (example: auth/new-login): ", "")
+		if errors.Is(err, errEndOfInput) {
+			return "", required
+		}
 		if err != nil {
 			return "", err
 		}
