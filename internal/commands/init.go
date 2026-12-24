@@ -45,12 +45,9 @@ func InitCommand(cio changeentry.ConfigIO) *cli.Command {
 // runInit is the testable core of the init command. cwd is the current working
 // directory; all other I/O goes through the supplied reader/writer and ConfigIO.
 func runInit(cwd string, cio changeentry.ConfigIO, in io.Reader, out io.Writer, noPrompt bool) error {
-	repoRoot, hasGitRoot, err := gitutil.FindGitRoot(cwd)
+	repoRoot, err := gitutil.RequireGitRoot(cwd)
 	if err != nil {
 		return err
-	}
-	if !hasGitRoot {
-		return changeentry.NewValidationError("git", "not inside a git repository; run 'git init' first")
 	}
 
 	p := newInitPrompter(in, out, noPrompt)
@@ -81,6 +78,17 @@ func (p *initPrompter) println(s string) {
 	fmt.Fprintln(p.writer, s)
 }
 
+// readLine returns the answer to a prompt. When the input has ended, this and all
+// further prompts use their defaults, as with --no-prompt.
+func (p *initPrompter) readLine() string {
+	line, err := p.reader.ReadString('\n')
+	if err != nil {
+		p.noPrompt = true
+		p.println("")
+	}
+	return strings.TrimSpace(line)
+}
+
 // ask prompts for a text answer. When noPrompt is true the default is returned
 // immediately (and printed so the user can see which value was chosen).
 func (p *initPrompter) ask(question, defaultAnswer string) string {
@@ -95,8 +103,7 @@ func (p *initPrompter) ask(question, defaultAnswer string) string {
 	} else {
 		p.printf("%s: ", question)
 	}
-	line, _ := p.reader.ReadString('\n')
-	trimmed := strings.TrimSpace(line)
+	trimmed := p.readLine()
 	if trimmed == "" {
 		return defaultAnswer
 	}
@@ -119,8 +126,7 @@ func (p *initPrompter) yesNo(question string, defaultYes bool) bool {
 		return defaultYes
 	}
 	p.printf("%s [%s]: ", question, opts)
-	line, _ := p.reader.ReadString('\n')
-	switch strings.ToLower(strings.TrimSpace(line)) {
+	switch strings.ToLower(p.readLine()) {
 	case "y", "yes":
 		return true
 	case "n", "no":
@@ -247,7 +253,7 @@ func collectModules(p *initPrompter, repoRoot string) ([]changeentry.RawModule, 
 				p.println("  At least one module name is required.")
 				// In non-interactive mode we cannot loop; bail out.
 				if p.noPrompt {
-					return nil, nil
+					return nil, changeentry.NewValidationError("module name", "input ended before a module was named")
 				}
 				continue
 			}

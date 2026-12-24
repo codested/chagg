@@ -61,7 +61,7 @@ func logAction(_ context.Context, cmd *cli.Command) error {
 		return fmt.Errorf("get working directory: %w", err)
 	}
 
-	repoRoot, _, err := gitutil.FindGitRoot(cwd)
+	repoRoot, err := gitutil.RequireGitRoot(cwd)
 	if err != nil {
 		return err
 	}
@@ -91,8 +91,18 @@ func logAction(_ context.Context, cmd *cli.Command) error {
 
 	isStaging := version == "" || strings.EqualFold(version, "staging")
 	var view *changelog.ChangeLog
+	var hints versionHints
 	if isStaging {
 		view = changelog.StagingOnly(cl)
+		tags, err := gitutil.ListSemVerTags(repoRoot, module.TagPrefix)
+		if err != nil {
+			return err
+		}
+		full, err := withoutFilter(cl, repoRoot, module, filter)
+		if err != nil {
+			return err
+		}
+		hints = computeVersionHints(module, tags, full)
 	} else {
 		view = changelog.VersionOnly(cl, version)
 	}
@@ -100,16 +110,17 @@ func logAction(_ context.Context, cmd *cli.Command) error {
 	format := strings.ToLower(strings.TrimSpace(cmd.String("format")))
 	switch format {
 	case "json":
-		var hints *changelog.LogHints
+		var jsonHints *changelog.LogHints
 		if isStaging {
-			tags, _ := gitutil.ListSemVerTags(repoRoot, module.TagPrefix)
-			latestText, nextText := computeVersionHints(module, tags, cl)
-			hints = &changelog.LogHints{LatestTag: latestText, NextTag: nextText}
+			jsonHints = &changelog.LogHints{LatestTag: hints.latest}
+			if hints.hasStaging {
+				jsonHints.NextTag = hints.next
+			}
 		}
-		return changelog.RenderLogJSON(view, repoRoot, hints, os.Stdout)
+		return changelog.RenderLogJSON(view, repoRoot, jsonHints, os.Stdout)
 	case "text", "":
 		if isStaging && cmd.Bool("version-hints") {
-			if err := renderLogVersionHints(repoRoot, module, cl, os.Stdout); err != nil {
+			if err := hints.render(os.Stdout); err != nil {
 				return err
 			}
 		}
@@ -119,27 +130,33 @@ func logAction(_ context.Context, cmd *cli.Command) error {
 	}
 }
 
-func renderLogVersionHints(repoRoot string, module changeentry.ModuleConfig, cl *changelog.ChangeLog, w io.Writer) error {
-	tags, _ := gitutil.ListSemVerTags(repoRoot, module.TagPrefix)
-	latestText, nextText := computeVersionHints(module, tags, cl)
-
-	_, _ = fmt.Fprintf(w, "Latest stable tag: %s\n", latestText)
-	_, _ = fmt.Fprintf(w, "Next calculated tag: %s\n\n", nextText)
-	return nil
+// versionHints are the latest stable tag, or "none", and the tag `chagg release`
+// would create, or "".
+type versionHints struct {
+	latest     string
+	next       string
+	hasStaging bool // false when next only promotes prereleases
 }
 
-func computeVersionHints(module changeentry.ModuleConfig, tags []semver.Tag, cl *changelog.ChangeLog) (string, string) {
-	latestTag, hasLatest := semver.LatestStable(tags)
-
-	latestText := "none"
-	if hasLatest {
-		latestText = latestTag.Name
+func computeVersionHints(module changeentry.ModuleConfig, tags []semver.Tag, cl *changelog.ChangeLog) versionHints {
+	hints := versionHints{latest: "none", hasStaging: stagingCount(cl) > 0}
+	if latest, ok := semver.LatestStable(tags); ok {
+		hints.latest = latest.Name
 	}
-
-	nextText := "none (no staging changes)"
-	if next, withVPrefix, ok := nextStagingVersion(module, tags, cl); ok {
-		nextText = module.TagPrefix + next.String(withVPrefix)
+	if next, withVPrefix, ok := nextStableVersion(module, tags, cl); ok {
+		hints.next = module.TagPrefix + next.String(withVPrefix)
 	}
+	return hints
+}
 
-	return latestText, nextText
+func (h versionHints) render(w io.Writer) error {
+	next := h.next
+	switch {
+	case next == "":
+		next = "none (no staging changes)"
+	case !h.hasStaging:
+		next += " (changes of prereleases only)"
+	}
+	_, err := fmt.Fprintf(w, "Latest stable tag: %s\nNext calculated tag: %s\n\n", h.latest, next)
+	return err
 }

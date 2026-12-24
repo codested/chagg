@@ -58,7 +58,7 @@ func TestDetectBumpLevelMajorForBumpOverride(t *testing.T) {
 		}},
 	}
 
-	if level := detectBumpLevel(group, changeentry.DefaultTypeRegistry()); level != semver.BumpMajor {
+	if level := detectBumpLevel(group.Entries(), changeentry.DefaultTypeRegistry()); level != semver.BumpMajor {
 		t.Fatalf("expected major bump, got %d", level)
 	}
 }
@@ -72,7 +72,7 @@ func TestDetectBumpLevelMinorForFeature(t *testing.T) {
 		}},
 	}
 
-	if level := detectBumpLevel(group, changeentry.DefaultTypeRegistry()); level != semver.BumpMinor {
+	if level := detectBumpLevel(group.Entries(), changeentry.DefaultTypeRegistry()); level != semver.BumpMinor {
 		t.Fatalf("expected minor bump, got %d", level)
 	}
 }
@@ -86,7 +86,7 @@ func TestDetectBumpLevelMinorForRemoval(t *testing.T) {
 		}},
 	}
 
-	if level := detectBumpLevel(group, changeentry.DefaultTypeRegistry()); level != semver.BumpMinor {
+	if level := detectBumpLevel(group.Entries(), changeentry.DefaultTypeRegistry()); level != semver.BumpMinor {
 		t.Fatalf("expected minor bump for removal (type default), got %d", level)
 	}
 }
@@ -100,7 +100,7 @@ func TestDetectBumpLevelPatchForFix(t *testing.T) {
 		}},
 	}
 
-	if level := detectBumpLevel(group, changeentry.DefaultTypeRegistry()); level != semver.BumpPatch {
+	if level := detectBumpLevel(group.Entries(), changeentry.DefaultTypeRegistry()); level != semver.BumpPatch {
 		t.Fatalf("expected patch bump, got %d", level)
 	}
 }
@@ -230,68 +230,34 @@ func TestConfigAutoPushDoesNothingInDryRun(t *testing.T) {
 	}
 }
 
-// ── parseExplicitVersion ─────────────────────────────────────────────────────
+// ── parseVersionRequest ──────────────────────────────────────────────────────
 
-func TestParseExplicitVersionValid(t *testing.T) {
-	v, hasV, err := parseExplicitVersion("2.0.0")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+func TestParseVersionRequest(t *testing.T) {
+	for _, tc := range []struct{ version, pre, build, want string }{
+		{"2.0.0", "", "", "2.0.0"},
+		{"v3.1.0", "", "", "v3.1.0"},
+		{"1.0.0-beta.1", "", "", "1.0.0-beta.1"},
+		{"1.0.0+build.42", "", "", "1.0.0+build.42"},
+		{"1.0.0-beta.1", "", "42", "1.0.0-beta.1"},
+	} {
+		req, err := parseVersionRequest(tc.version, tc.pre, tc.build)
+		if err != nil {
+			t.Fatalf("%+v: %v", tc, err)
+		}
+		if got := req.explicit.String(req.withV); got != tc.want {
+			t.Errorf("%+v: got %s", tc, got)
+		}
 	}
-	if hasV {
-		t.Fatal("expected no v-prefix for bare version")
-	}
-	if v.String(false) != "2.0.0" {
-		t.Fatalf("expected 2.0.0, got %s", v.String(false))
-	}
-}
-
-func TestParseExplicitVersionWithVPrefix(t *testing.T) {
-	v, hasV, err := parseExplicitVersion("v3.1.0")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !hasV {
-		t.Fatal("expected v-prefix")
-	}
-	if v.String(true) != "v3.1.0" {
-		t.Fatalf("expected v3.1.0, got %s", v.String(true))
-	}
-}
-
-func TestParseExplicitVersionStripsPreRelease(t *testing.T) {
-	v, _, err := parseExplicitVersion("1.0.0-beta.1")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if v.PreRelease != "" {
-		t.Fatalf("expected pre-release to be stripped, got %q", v.PreRelease)
-	}
-	if v.String(false) != "1.0.0" {
-		t.Fatalf("expected 1.0.0, got %s", v.String(false))
-	}
-}
-
-func TestParseExplicitVersionStripsBuildMetadata(t *testing.T) {
-	v, _, err := parseExplicitVersion("1.0.0+build.42")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if v.Build != "" {
-		t.Fatalf("expected build metadata to be stripped, got %q", v.Build)
-	}
-}
-
-func TestParseExplicitVersionRejectsInvalid(t *testing.T) {
-	_, _, err := parseExplicitVersion("not-a-version")
-	if err == nil {
-		t.Fatal("expected error for invalid version")
-	}
-	validationErr, ok := err.(*changeentry.ValidationError)
-	if !ok {
-		t.Fatalf("expected ValidationError, got %T", err)
-	}
-	if validationErr.Field != "version" {
-		t.Fatalf("expected version field, got %q", validationErr.Field)
+	for _, bad := range []struct{ version, pre, build string }{
+		{"not-a-version", "", ""},
+		{"1.0.0-beta.1", "beta", ""},
+		{"1.0.0+1", "", "2"},
+		{"", "be ta", ""},
+	} {
+		_, err := parseVersionRequest(bad.version, bad.pre, bad.build)
+		if _, ok := err.(*changeentry.ValidationError); !ok {
+			t.Errorf("%+v: want a ValidationError, got %v", bad, err)
+		}
 	}
 }
 

@@ -77,12 +77,16 @@ func configTypesSubcommand(cio changeentry.ConfigIO) *cli.Command {
 }
 
 func configTypesAction(_ context.Context, cmd *cli.Command, cio changeentry.ConfigIO) error {
+	format, err := parseFormat(cmd, "text", "json")
+	if err != nil {
+		return err
+	}
+
 	module, err := resolveModuleOrDefault(cio)
 	if err != nil {
 		return err
 	}
 
-	format := strings.ToLower(strings.TrimSpace(cmd.String("format")))
 	switch format {
 	case "json":
 		return renderTypesJSON(module.Types.Definitions(), os.Stdout)
@@ -147,7 +151,10 @@ func configAction(_ context.Context, cmd *cli.Command, cio changeentry.ConfigIO)
 
 	// No args or --list: show all resolved settings.
 	if len(args) == 0 || cmd.Bool("list") {
-		format := strings.ToLower(strings.TrimSpace(cmd.String("format")))
+		format, err := parseFormat(cmd, "text", "json")
+		if err != nil {
+			return err
+		}
 		if format == "json" {
 			return configListJSON(cio, os.Stdout)
 		}
@@ -205,7 +212,7 @@ func configList(cio changeentry.ConfigIO, w io.Writer) error {
 	if err != nil {
 		return nil // non-fatal; skip modules listing
 	}
-	repoRoot, _, err := gitutil.FindGitRoot(cwd)
+	repoRoot, err := gitutil.RequireGitRoot(cwd)
 	if err != nil {
 		return nil // non-fatal; skip modules listing
 	}
@@ -560,7 +567,7 @@ func resolveModuleOrDefault(cio changeentry.ConfigIO) (changeentry.ModuleConfig,
 	if err != nil {
 		return changeentry.ModuleConfig{}, fmt.Errorf("get working directory: %w", err)
 	}
-	repoRoot, _, err := gitutil.FindGitRoot(cwd)
+	repoRoot, err := gitutil.RequireGitRoot(cwd)
 	if err != nil {
 		return changeentry.ModuleConfig{}, err
 	}
@@ -576,8 +583,7 @@ func requireGitRoot() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("get working directory: %w", err)
 	}
-	repoRoot, _, err := gitutil.FindGitRoot(cwd)
-	return repoRoot, err
+	return gitutil.RequireGitRoot(cwd)
 }
 
 func formatStringList(values []string) string {

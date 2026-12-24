@@ -12,9 +12,21 @@ import (
 
 // CheckResult holds the validation outcome for a single change entry file.
 type CheckResult struct {
-	Module ModuleConfig
-	Path   string
-	Errors []error
+	Module   ModuleConfig
+	Path     string
+	Entry    Entry
+	Errors   []error
+	Warnings []string // don't make the entry invalid
+}
+
+// CheckEntry validates the entry file at path. The file is read from realPath.
+func CheckEntry(path, realPath string, module ModuleConfig) CheckResult {
+	content, err := os.ReadFile(realPath)
+	if err != nil {
+		return CheckResult{Module: module, Path: path, Errors: []error{fmt.Errorf("read file: %w", err)}}
+	}
+	entry, errs := ParseEntry(string(content), path, module)
+	return CheckResult{Module: module, Path: path, Entry: entry, Errors: errs, Warnings: EntryWarnings(string(content))}
 }
 
 // Valid reports whether the entry has no validation errors.
@@ -62,17 +74,7 @@ func CheckChangesDir(changesDir string, module ModuleConfig) ([]CheckResult, err
 		}
 
 		slog.Debug("checking entry", "path", path)
-		contentBytes, readErr := os.ReadFile(realPath)
-		if readErr != nil {
-			results = append(results, CheckResult{
-				Path:   path,
-				Errors: []error{fmt.Errorf("read file: %w", readErr)},
-			})
-			return nil
-		}
-
-		_, errs := ParseEntry(string(contentBytes), path, module)
-		results = append(results, CheckResult{Path: path, Errors: errs})
+		results = append(results, CheckEntry(path, realPath, module))
 		return nil
 	})
 
@@ -83,7 +85,7 @@ func CheckChangesDir(changesDir string, module ModuleConfig) ([]CheckResult, err
 // CheckAllChangesDirs locates every ".changes" directory reachable from startPath
 // (by first finding the git root) and validates all change entries inside them.
 func CheckAllChangesDirs(startPath string) ([]CheckResult, error) {
-	root, _, err := gitutil.FindGitRoot(startPath)
+	root, err := gitutil.RequireGitRoot(startPath)
 	if err != nil {
 		return nil, err
 	}
@@ -107,9 +109,6 @@ func CheckAllChangesDirs(startPath string) ([]CheckResult, error) {
 			return nil, dirErr
 		}
 
-		for i := range results {
-			results[i].Module = module
-		}
 		allResults = append(allResults, results...)
 	}
 

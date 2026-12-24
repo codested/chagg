@@ -46,7 +46,7 @@ func TestInitFailsOutsideGitRepo(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error when outside a git repo")
 	}
-	if !strings.Contains(err.Error(), "git repository") {
+	if !strings.Contains(err.Error(), "Git repository") {
 		t.Fatalf("expected git error, got: %v", err)
 	}
 }
@@ -274,5 +274,20 @@ func TestInitPrintsNextStepsHints(t *testing.T) {
 	}
 	if !strings.Contains(out, "defaults.audience") {
 		t.Fatalf("expected audience hint in output, got:\n%s", out)
+	}
+}
+
+func TestInitEndOfInput(t *testing.T) {
+	// The first question takes its default, as with --no-prompt.
+	root := makeGitRepo(t)
+	if err := runInitTestExpectError(t, root, &changeentry.MockConfigIO{}, "", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".changes")); err != nil {
+		t.Fatal(err)
+	}
+	// A module needs a name.
+	if err := runInitTestExpectError(t, makeGitRepo(t), &changeentry.MockConfigIO{}, "y\n", false); err == nil {
+		t.Fatal("want an error")
 	}
 }

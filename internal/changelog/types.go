@@ -20,6 +20,11 @@ type EntryWithMeta struct {
 	OriginalFilename string    // filename at first introduction
 	HasGit           bool      // false when the file is untracked or git is unavailable
 	Version          string    // "staging" or a version tag name / pinned release value
+
+	// StableVersion is the first stable release with this entry. It differs from
+	// Version for an entry that was in a prerelease before, and is empty while
+	// only prereleases, or none, have it.
+	StableVersion string
 }
 
 func (e EntryWithMeta) ID() string {
@@ -124,6 +129,20 @@ func (g VersionGroup) VersionTitle() string {
 	return strings.TrimPrefix(g.Version, "v")
 }
 
+// IsPreRelease reports whether this group is a tagged prerelease.
+func (g VersionGroup) IsPreRelease() bool {
+	return g.Tag != nil && g.Tag.Version.IsPreRelease()
+}
+
+// Entries returns the entries of all types.
+func (g VersionGroup) Entries() []EntryWithMeta {
+	var entries []EntryWithMeta
+	for _, tg := range g.TypeGroups {
+		entries = append(entries, tg.Entries...)
+	}
+	return entries
+}
+
 // FormattedDate returns the tag date as an RFC 3339 timestamp, or an empty
 // string when the date is unknown.
 func (g VersionGroup) FormattedDate() string {
@@ -144,6 +163,8 @@ func (g VersionGroup) TotalEntries() int {
 
 // ChangeLog is the full ordered set of version groups.
 // Groups are ordered: staging first (when present), then newest tag → oldest.
+// The group of a stable release also has the entries of its prereleases, which
+// keep their own groups.
 type ChangeLog struct {
 	Module         changeentry.ModuleConfig
 	InvalidEntries []InvalidEntry
