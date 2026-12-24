@@ -53,11 +53,12 @@ func LoadTagHistory(repoRoot string, tags []semver.Tag) (*TagHistory, error) {
 	return h, nil
 }
 
-// FirstTags returns a function that names the first of tags whose history
-// contains a commit. A tag comes before all tags made on top of it, whatever
-// their dates and versions; between tags on separate branches, and tags on one
+// FirstTags returns a function that names the first of tags that has a file:
+// its history contains a commit that added the file, and none that removed it
+// after that. A tag comes before all tags made on top of it, whatever their
+// dates and versions; between tags on separate branches, and tags on one
 // commit, the first one in tags wins.
-func (h *TagHistory) FirstTags(tags []semver.Tag) func(commit string) (semver.Tag, bool) {
+func (h *TagHistory) FirstTags(tags []semver.Tag) func(file FileHistory) (semver.Tag, bool) {
 	const none = int32(-1)
 	first := make([]int32, len(h.parents)) // index into tags, by commit
 	for i := range first {
@@ -94,6 +95,8 @@ func (h *TagHistory) FirstTags(tags []semver.Tag) func(commit string) (semver.Ta
 		return found
 	}
 
+	order := make([]int32, len(tags)) // by index into tags: which one was first
+	next := int32(0)
 	for _, tag := range tags {
 		c, ok := h.index[tag.Commit]
 		if !ok {
@@ -117,16 +120,63 @@ func (h *TagHistory) FirstTags(tags []semver.Tag) func(commit string) (semver.Ta
 			for _, r := range rest {
 				first[r] = tagAt[commit]
 			}
+			order[tagAt[commit]] = next
+			next++
 		}
 	}
 
-	return func(commit string) (semver.Tag, bool) {
-		c, ok := h.index[commit]
-		if !ok || first[c] == none {
+	return func(file FileHistory) (semver.Tag, bool) {
+		best, bestOfAll := none, none
+		kept := false // some commit added the file for good, maybe in no tag so far
+		earlier := func(t, than int32) bool { return than == none || order[t] < order[than] }
+		for _, hash := range file.Added {
+			added, ok := h.index[hash]
+			if !ok || first[added] == none {
+				kept = true
+				continue
+			}
+			t := first[added]
+			if earlier(t, bestOfAll) {
+				bestOfAll = t
+			}
+			if slices.ContainsFunc(file.Removed, func(hash string) bool {
+				removed, ok := h.index[hash]
+				return ok && first[removed] == t && h.isAncestor(added, removed)
+			}) {
+				continue
+			}
+			kept = true
+			if earlier(t, best) {
+				best = t
+			}
+		}
+		if !kept {
+			// A merge brought the file back, without a commit that adds it.
+			best = bestOfAll
+		}
+		if best == none {
 			return semver.Tag{}, false
 		}
-		return tags[first[c]], true
+		return tags[best], true
 	}
+}
+
+// isAncestor reports whether the history of commit c contains commit a.
+func (h *TagHistory) isAncestor(a, c int32) bool {
+	seen := map[int32]bool{c: true}
+	queue := []int32{c}
+	for i := 0; i < len(queue); i++ {
+		if queue[i] == a {
+			return true
+		}
+		for _, p := range h.parents[queue[i]] {
+			if p <= a && !seen[p] {
+				seen[p] = true
+				queue = append(queue, p)
+			}
+		}
+	}
+	return false
 }
 
 // IsShallow reports whether the repository was cloned without its full history.

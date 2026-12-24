@@ -304,7 +304,7 @@ func loadVersionsForResults(repoRoot string, results []changeentry.CheckResult) 
 		releasesByPrefix[prefix] = changelog.NewReleases(history, tags)
 	}
 	for _, r := range results {
-		versionByPath[r.Path], _ = releasesByPrefix[r.Module.TagPrefix].Resolve(r.Entry, added[r.Path].AddedCommitHash)
+		versionByPath[r.Path], _ = releasesByPrefix[r.Module.TagPrefix].Resolve(r.Entry, added[r.Path].History)
 	}
 	return versionByPath, nil
 }

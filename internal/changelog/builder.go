@@ -181,7 +181,7 @@ func loadEntries(repoRoot string, module changeentry.ModuleConfig, tags []semver
 	entries := make([]EntryWithMeta, 0, len(parsed))
 	for _, p := range parsed {
 		meta, hasGit := batchMeta[p.path]
-		version, stable := releases.Resolve(p.entry, meta.AddedCommitHash)
+		version, stable := releases.Resolve(p.entry, meta.History)
 		slog.Debug("resolved entry version", "file", filepath.Base(p.path), "version", version)
 
 		entries = append(entries, EntryWithMeta{

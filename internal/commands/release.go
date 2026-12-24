@@ -110,6 +110,22 @@ func releaseAction(_ context.Context, cmd *cli.Command) error {
 		return err
 	}
 
+	tags, err := gitutil.ListSemVerTags(repoRoot, module.TagPrefix)
+	if err != nil {
+		return err
+	}
+	// Also without new entries: asked for again, a version is not created.
+	if version.explicit != nil && version.preLabel == "" && !mode.versionOnly {
+		explicit := *version.explicit
+		if version.build != "" {
+			explicit.Build = version.build
+		}
+		withV := applyVPrefixPolicy(module.Release.VPrefix, version.withV || tagsHaveVPrefix(tags))
+		if err := ensureNewTag(repoRoot, module.TagPrefix+explicit.String(withV)); err != nil {
+			return err
+		}
+	}
+
 	// A stable release takes everything no stable release has, so also what was
 	// only in prereleases.
 	unreleased, bases := unreleasedEntries(cl)
@@ -117,11 +133,6 @@ func releaseAction(_ context.Context, cmd *cli.Command) error {
 	if len(unreleased) == 0 {
 		mode.info(quiet, "No staging changes found. Nothing to release.\n")
 		return nil
-	}
-
-	tags, err := gitutil.ListSemVerTags(repoRoot, module.TagPrefix)
-	if err != nil {
-		return err
 	}
 
 	var nextVersion semver.SemVersion
@@ -174,8 +185,8 @@ func releaseAction(_ context.Context, cmd *cli.Command) error {
 		return nil
 	}
 
-	if _, err := gitutil.RunGit(repoRoot, "rev-parse", "--quiet", "--verify", "refs/tags/"+tagName); err == nil {
-		return changeentry.NewConflictError(fmt.Sprintf("tag already exists: %s", tagName))
+	if err := ensureNewTag(repoRoot, tagName); err != nil {
+		return err
 	}
 
 	// Determine alias tags (before dryRun block so dry-run can report them too).
@@ -376,6 +387,13 @@ func promptFirstVersion(input *os.File, output *os.File, interactive, quiet bool
 	}
 
 	return trimmed, nil
+}
+
+func ensureNewTag(repoRoot, tagName string) error {
+	if _, err := gitutil.RunGit(repoRoot, "rev-parse", "--quiet", "--verify", "refs/tags/"+tagName); err == nil {
+		return changeentry.NewConflictError(fmt.Sprintf("tag already exists: %s", tagName))
+	}
+	return nil
 }
 
 func createLocalTag(repoRoot string, version string) error {

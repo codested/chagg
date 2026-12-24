@@ -81,7 +81,7 @@ git push
 
 `chagg release` stops when there are uncommitted changes or commits that are not pushed, so write `CHANGELOG.md` after the release. Then it also has the new version in place of "Unreleased".
 
-An entry belongs to the first release whose history contains the commit that added it. A pull request merged after a release is in the next one, however old its commits are. chagg needs the full history for this: in a shallow clone, `log`, `generate` and `release` stop and tell you to run `git fetch --unshallow --tags`, or to set `fetch-depth: 0` for `actions/checkout`.
+An entry belongs to the first release whose history contains the commit that added it. A pull request merged after a release is in the next one, however old its commits are. A fix you cherry-pick to a hotfix release is listed there once the hotfix branch is merged back. A change reverted before a release is in the one that has it again. chagg needs the full history for this: in a shallow clone, `log`, `generate` and `release` stop and tell you to run `git fetch --unshallow --tags`, or to set `fetch-depth: 0` for `actions/checkout`.
 
 ### Prereleases
 

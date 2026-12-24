@@ -19,7 +19,7 @@ func (h *history) firstTags(prefix string) func(commit string) string {
 	}
 	first := th.FirstTags(tags)
 	return func(commit string) string {
-		tag, _ := first(commit)
+		tag, _ := first(FileHistory{Added: []string{commit}})
 		return tag.Name
 	}
 }
@@ -125,7 +125,7 @@ func TestTagHistory_WithoutTags(t *testing.T) {
 	h := newHistory(t)
 	a := h.named("a")
 	h.expectTags("", map[string]string{a: "", "": ""})
-	if _, ok := (&TagHistory{}).FirstTags([]semver.Tag{{Name: "1.0.0"}})(""); ok {
+	if _, ok := (&TagHistory{}).FirstTags([]semver.Tag{{Name: "1.0.0"}})(FileHistory{Added: []string{""}}); ok {
 		t.Error("an uncommitted file is in no release")
 	}
 }

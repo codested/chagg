@@ -13,8 +13,8 @@ const stagingVersion = "staging"
 // Releases assigns entries to the releases of one module.
 type Releases struct {
 	tags        []semver.Tag
-	first       func(commit string) (semver.Tag, bool)
-	firstStable func(commit string) (semver.Tag, bool)
+	first       func(file gitutil.FileHistory) (semver.Tag, bool)
+	firstStable func(file gitutil.FileHistory) (semver.Tag, bool)
 }
 
 // LoadReleases prepares the releases of a module from its tags, ordered from
@@ -38,18 +38,20 @@ func NewReleases(history *gitutil.TagHistory, tags []semver.Tag) *Releases {
 	return r
 }
 
-// Resolve returns the release of an entry that was added in commit ("" when it
-// is not committed), and the first stable release that has it:
+// Resolve returns the release of an entry with this history (empty when it is
+// not committed), and the first stable release that has it:
 //
 //  1. The entry's release: field, matched against the tags with or without "v".
 //     It may name a version without a tag so far. An entry pinned to a
 //     prerelease is also in the stable release of that version.
-//  2. The first tag whose history contains the commit. Dates don't matter: a
-//     branch may be merged long after its commits were made.
+//  2. The first tag whose history contains a commit that added the entry. Dates
+//     don't matter: a branch may be merged long after its commits were made. A
+//     cherry-picked entry has several such commits. One that was reverted before
+//     the tag does not count.
 //  3. "staging".
 //
 // stable is "" as long as no stable release has the entry.
-func (r *Releases) Resolve(entry changeentry.Entry, commit string) (version, stable string) {
+func (r *Releases) Resolve(entry changeentry.Entry, history gitutil.FileHistory) (version, stable string) {
 	if entry.Release != "" {
 		for _, tag := range r.tags {
 			if releaseMatchesTag(entry.Release, tag) {
@@ -60,10 +62,10 @@ func (r *Releases) Resolve(entry changeentry.Entry, commit string) (version, sta
 	}
 
 	version = stagingVersion
-	if tag, ok := r.first(commit); ok {
+	if tag, ok := r.first(history); ok {
 		version = tag.Name
 	}
-	if tag, ok := r.firstStable(commit); ok {
+	if tag, ok := r.firstStable(history); ok {
 		stable = tag.Name
 	}
 	return version, stable

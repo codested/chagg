@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/codested/chagg/internal/changeentry"
+	"github.com/codested/chagg/internal/gitutil"
 )
 
 // makeGitRepo creates a temporary directory with a .git sub-directory so that
@@ -289,5 +290,22 @@ func TestInitEndOfInput(t *testing.T) {
 	// A module needs a name.
 	if err := runInitTestExpectError(t, makeGitRepo(t), &changeentry.MockConfigIO{}, "y\n", false); err == nil {
 		t.Fatal("want an error")
+	}
+}
+
+func TestInitMultiModuleDeclinedBecauseOfPlainTags(t *testing.T) {
+	root := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "a"},
+		{"-c", "tag.gpgsign=false", "tag", "1.0.0"},
+	} {
+		if _, err := gitutil.RunGit(root, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := runInitTest(t, root, &changeentry.MockConfigIO{}, "y\nn\napi\n\n\n\n", false)
+	if _, err := os.Stat(filepath.Join(root, "api")); err == nil || !strings.Contains(out, "Nothing was changed") {
+		t.Fatalf("set up although declined:\n%s", out)
 	}
 }

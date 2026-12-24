@@ -184,6 +184,101 @@ func TestEntryOfABranchMergedAfterATag(t *testing.T) {
 	}
 }
 
+// A fix made on main and cherry-picked to a hotfix release belongs to that
+// release once its branch is merged back.
+func TestCherryPickedHotfix(t *testing.T) {
+	for name, hot := range map[string]string{"as it was": "fix__hot", "reworded later": "fix__hot, reworded"} {
+		t.Run(name, func(t *testing.T) {
+			r := newRepo(t)
+			r.entry("fix__a")
+			r.git("tag", "1.0.0")
+			r.git("branch", "rel")
+			r.entry("feat__b")
+			r.git("tag", "1.1.0-beta.1")
+			r.entry("fix__hot")
+			fix := r.git("rev-parse", "HEAD")
+			r.git("switch", "-q", "rel")
+			r.git("cherry-pick", fix)
+			r.git("tag", "1.0.1")
+			r.expectReleases("1.0.1: fix__hot", "1.0.0: fix__a")
+			r.git("switch", "-q", "main")
+			r.git("merge", "-q", "--no-ff", "--no-edit", "rel")
+			if hot != "fix__hot" {
+				r.write(".changes/fix__hot.md", hot+"\n")
+				r.git("commit", "-q", "-a", "-m", "reworded")
+			}
+			r.expectReleases("1.1.0-beta.1: feat__b", "1.0.1: "+hot, "1.0.0: fix__a")
+			r.expect(r.chagg("log", "1.0.1"), 0, hot)
+			r.expect(r.chagg("check", ".changes/fix__hot.md"), 0, "[1.0.1]")
+			r.expect(r.chagg("release"), 0, "tag 1.1.0 from")
+			r.expectReleases("1.1.0: feat__b", "1.1.0-beta.1: feat__b", "1.0.1: "+hot, "1.0.0: fix__a")
+		})
+	}
+}
+
+// A change that was reverted before a release and came back after it is new in
+// the next one. One that was released stays where it was.
+func TestRevertedAndAddedAgain(t *testing.T) {
+	r := newRepo(t)
+	r.entry("fix__a")
+	r.entry("feat__b")
+	r.git("revert", "--no-edit", "HEAD")
+	r.git("tag", "1.0.0")
+	r.git("revert", "--no-edit", "HEAD")
+	r.expectReleases("staging: feat__b", "1.0.0: fix__a")
+	r.git("tag", "1.1.0")
+	r.expectReleases("1.1.0: feat__b", "1.0.0: fix__a")
+
+	r.git("rm", "-q", ".changes/feat__b.md")
+	r.git("commit", "-q", "-m", "out")
+	r.git("tag", "1.2.0")
+	r.entry("feat__b")
+	r.expectReleases("1.1.0: feat__b", "1.0.0: fix__a")
+}
+
+// Reverted and added again before the same release.
+func TestRevertedAndAddedAgainBeforeTheRelease(t *testing.T) {
+	r := newRepo(t)
+	r.entry("fix__a")
+	r.git("revert", "--no-edit", "HEAD")
+	r.entry("fix__a")
+	r.git("tag", "1.0.0")
+	r.expectReleases("1.0.0: fix__a")
+}
+
+// The entry's module was moved away and back: it was there all the time.
+func TestModuleMovedAwayAndBack(t *testing.T) {
+	r := newRepo(t)
+	r.write("api/.changes/fix__a.md", "fix__a\n")
+	r.git("add", "-A")
+	r.git("commit", "-q", "-m", "a")
+	r.git("mv", "api", "server")
+	r.git("commit", "-q", "-m", "away")
+	r.git("tag", "api-1.0.0")
+	r.git("mv", "server", "api")
+	r.git("commit", "-q", "-m", "back")
+	r.expect(r.chagg("check"), 0, "[api-1.0.0]")
+}
+
+// A merge that brings a removed entry back has no commit that adds it.
+func TestRemovalUndoneByAMerge(t *testing.T) {
+	r := newRepo(t)
+	r.entry("fix__a")
+	r.git("switch", "-q", "-c", "other")
+	r.write("x", "")
+	r.git("add", "-A")
+	r.git("commit", "-q", "-m", "x")
+	r.git("switch", "-q", "main")
+	r.git("rm", "-q", ".changes/fix__a.md")
+	r.git("commit", "-q", "-m", "out")
+	r.git("merge", "-q", "--no-commit", "--no-ff", "other")
+	r.write(".changes/fix__a.md", "fix__a\n")
+	r.git("add", "-A")
+	r.git("commit", "-q", "-m", "merge, entry kept")
+	r.git("tag", "1.0.0")
+	r.expectReleases("1.0.0: fix__a")
+}
+
 func TestMovedEntriesKeepTheirRelease(t *testing.T) {
 	r := newRepo(t)
 	r.entry("fix__a")
@@ -355,6 +450,10 @@ func TestExitCodes(t *testing.T) {
 	got := r.chagg("release", "--push")
 	r.expect(got, 1, "0.1.0 was created but not pushed")
 	r.expect(got, 1, "git tag -d 0.1.0")
+	// Tried again, also without new entries, it is not taken for done.
+	r.expect(r.chagg("release", "--push", "0.1.0"), 3, "tag already exists: 0.1.0")
+	r.expect(r.chagg("release", "0.1.0", "--version-only"), 0, "Nothing to release")
+	r.expect(r.chagg("release"), 0, "Nothing to release")
 	r.entry("fix__b")
 	r.expect(r.chagg("release", "0.1.0"), 3, "tag already exists: 0.1.0")
 	r.write("new.txt", "")

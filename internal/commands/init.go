@@ -200,9 +200,9 @@ func initSingleModule(p *initPrompter, repoRoot string) error {
 // potentially conflicting existing plain-version tags, then creates .changes
 // directories and writes a .chagg.yaml with the modules list.
 func initMultiModule(p *initPrompter, cio changeentry.ConfigIO, repoRoot string) error {
-	if err := warnAboutPlainTags(p, repoRoot); err != nil {
-		// Tag listing failures are non-fatal — just skip the warning.
-		_ = err
+	if !confirmPlainTags(p, repoRoot) {
+		p.println("Nothing was changed.")
+		return nil
 	}
 
 	modules, err := collectModules(p, repoRoot)
@@ -316,13 +316,14 @@ func writeModuleConfig(p *initPrompter, cio changeentry.ConfigIO, repoRoot strin
 	return nil
 }
 
-// warnAboutPlainTags lists existing plain SemVer tags (those without a module
+// confirmPlainTags lists existing plain SemVer tags (those without a module
 // prefix) and warns the user they may conflict with future module releases.
-// If the user declines to continue, an error is returned.
-func warnAboutPlainTags(p *initPrompter, repoRoot string) error {
+// It reports whether to continue, which is also true when the tags can't be
+// listed.
+func confirmPlainTags(p *initPrompter, repoRoot string) bool {
 	tags, err := gitutil.ListSemVerTags(repoRoot, "")
 	if err != nil || len(tags) == 0 {
-		return err
+		return true
 	}
 
 	// Filter to tags that are exactly a bare SemVer (no module prefix): they
@@ -338,7 +339,7 @@ func warnAboutPlainTags(p *initPrompter, repoRoot string) error {
 		}
 	}
 	if len(plainTags) == 0 {
-		return nil
+		return true
 	}
 
 	p.printf("\nWarning: %d existing version tag(s) without a module prefix found:\n", len(plainTags))
@@ -348,10 +349,7 @@ func warnAboutPlainTags(p *initPrompter, repoRoot string) error {
 	p.println("These tags may be interpreted as releases belonging to no specific module,")
 	p.println("which can cause unexpected version assignments in a multi-module setup.")
 
-	if !p.yesNo("Continue with multi-module setup anyway?", true) {
-		return changeentry.NewValidationError("init", "aborted by user")
-	}
-	return nil
+	return p.yesNo("Continue with multi-module setup anyway?", true)
 }
 
 // ── helpers ───────────────────────────────────────────────────────────────────
