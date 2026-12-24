@@ -109,6 +109,17 @@ echo "Long description" | chagg add feat__foo --body - --bump minor
 
 In `chagg generate --format json`, the staging group carries `next_version` (bare SemVer, e.g. `1.4.0`) and `next_tag` (the tag `chagg release` would create, with module tag prefix and `v` if the repository uses it). Both follow the same rules as `chagg release`: the highest bump of the staging entries (an entry's `bump` first, then its type's default) applied to the latest stable tag, `0.1.0` without tags, and `release.v-prefix`. After a prerelease, the changes in it count too, and the version is at least the one it announced. In `chagg log --format json`, `next_tag` is `null` when there are no staging changes.
 
+With staging changes in the output (also with `--only-staging`), the JSON has `release_rule`: how `chagg release` names a tag at this commit. chagg.dev uses it to create the same tag when you release there.
+
+| Field | Meaning |
+|-------|---------|
+| `commit` | The commit the rule is for |
+| `tag_prefix`, `v_prefix` | A tag is `tag_prefix`, then `v` if `v_prefix` is `true`, then the version |
+| `create_tag` | `false` when your config doesn't let chagg create release tags |
+| `alias_tags` | `true` when a release also moves its major and minor tags, such as `v1` and `v1.4` |
+| `latest_stable_tag` | The latest stable release tag, or `null` |
+| `config` | `path` and Git `blob` of the config file; `blob` is `null` without one |
+
 To release a version you chose yourself, pass it to `chagg release`: `chagg release 1.4.0 --push`. With `release.v-prefix: auto`, a version given without `v` follows the latest stable tag, so in a repository tagged `v1.3.0` this creates `v1.4.0`.
 
 Use `-q` / `--quiet` to suppress informational messages in scripts.

@@ -524,6 +524,16 @@ func resolveConfigPath(repoRoot string) (string, bool, error) {
 	return found[0], true, nil
 }
 
+// RepoConfigName returns the name of the repository's config file, and false
+// when it has none.
+func RepoConfigName(repoRoot string) (string, bool, error) {
+	path, ok, err := resolveConfigPath(repoRoot)
+	if !ok || err != nil {
+		return "", false, err
+	}
+	return filepath.Base(path), true, nil
+}
+
 func resolveUserConfigPath() (string, bool, error) {
 	if explicit := strings.TrimSpace(os.Getenv(UserConfigEnvVar)); explicit != "" {
 		if _, err := os.Stat(explicit); err == nil {

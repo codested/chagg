@@ -120,7 +120,7 @@ func releaseAction(_ context.Context, cmd *cli.Command) error {
 		if version.build != "" {
 			explicit.Build = version.build
 		}
-		withV := applyVPrefixPolicy(module.Release.VPrefix, version.withV || tagsHaveVPrefix(tags))
+		withV := releaseVPrefix(module, tags, version.withV)
 		if err := ensureNewTag(repoRoot, module.TagPrefix+explicit.String(withV)); err != nil {
 			return err
 		}
@@ -141,7 +141,7 @@ func releaseAction(_ context.Context, cmd *cli.Command) error {
 
 	if version.explicit != nil {
 		nextVersion = *version.explicit
-		withVPrefix = version.withV || tagsHaveVPrefix(tags)
+		withVPrefix = releaseVPrefix(module, tags, version.withV)
 	} else if !hasStableTag && len(bases) == 0 {
 		// Asked on stderr: stdout may be only the version.
 		enteredVersion, promptErr := promptFirstVersion(os.Stdin, os.Stderr, isInteractiveStdin(), quiet)
@@ -154,14 +154,10 @@ func releaseAction(_ context.Context, cmd *cli.Command) error {
 			return changeentry.NewValidationError("version", fmt.Sprintf("invalid SemVer version: %q", enteredVersion))
 		}
 		nextVersion = parsedVersion
-		withVPrefix = hasVP
+		withVPrefix = releaseVPrefix(module, tags, hasVP)
 	} else {
 		nextVersion, withVPrefix, _ = nextStableVersion(module, tags, cl)
 	}
-
-	// Apply release.v-prefix policy override ("auto" keeps the value from tag
-	// history or user input).
-	withVPrefix = applyVPrefixPolicy(module.Release.VPrefix, withVPrefix)
 
 	if version.preLabel != "" {
 		nextVersion = semver.NextPreReleaseLabelVersion(nextVersion, version.preLabel, tags)

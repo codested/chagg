@@ -117,6 +117,12 @@ func generateAction(_ context.Context, cmd *cli.Command) error {
 		if err := annotateGenerateStaging(cl, all, repoRoot, module, filter); err != nil {
 			return err
 		}
+		if cmd.Bool("show-staging") {
+			cl.ReleaseRule, err = resolveReleaseRule(repoRoot, module)
+			if err != nil {
+				return err
+			}
+		}
 		return changelog.RenderJSON(cl, repoRoot, cwd, os.Stdout)
 	default:
 		return changeentry.NewValidationError("format", fmt.Sprintf("unsupported format %q (use markdown or json)", cmd.String("format")))

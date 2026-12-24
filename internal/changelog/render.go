@@ -291,6 +291,7 @@ func RenderJSON(cl *ChangeLog, repoRoot string, baseDir string, w io.Writer) err
 		Module        string         `json:"module"`
 		Groups        []jsonGroup    `json:"groups"`
 		Resources     []jsonResource `json:"resources,omitempty"`
+		ReleaseRule   *ReleaseRule   `json:"release_rule,omitempty"`
 	}
 
 	result := buildJSONGroups(cl, repoRoot, baseDir)
@@ -299,6 +300,7 @@ func RenderJSON(cl *ChangeLog, repoRoot string, baseDir string, w io.Writer) err
 		Module:        cl.Module.Name,
 		Groups:        result.Groups,
 		Resources:     result.Resources,
+		ReleaseRule:   cl.ReleaseRule,
 	}
 	encoder := json.NewEncoder(w)
 	encoder.SetIndent("", "  ")

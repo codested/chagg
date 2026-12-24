@@ -1,0 +1,117 @@
+{
+  "about": "How release tags are named. chagg-service has a copy of this file: chagg must resolve each rule and create these tags, and the service must create the same tags from the rule. A module is a folder with .changes; tags are made from the first to the last.",
+  "cases": [
+    {
+      "name": "first release, auto",
+      "module": ".", "config": null, "tags": [],
+      "rule": {"tag_prefix": "", "v_prefix": false, "create_tag": true, "alias_tags": false, "latest_stable_tag": null},
+      "next_tag": "0.1.0", "version": "2.0.0", "creates": ["2.0.0"]
+    },
+    {
+      "name": "first release, always",
+      "module": ".", "config": "release: {v-prefix: always}\n", "tags": [],
+      "rule": {"tag_prefix": "", "v_prefix": true, "create_tag": true, "alias_tags": false, "latest_stable_tag": null},
+      "next_tag": "v0.1.0", "version": "2.0.0", "creates": ["v2.0.0"]
+    },
+    {
+      "name": "auto keeps the v",
+      "module": ".", "config": null, "tags": ["v1.2.0"],
+      "rule": {"tag_prefix": "", "v_prefix": true, "create_tag": true, "alias_tags": false, "latest_stable_tag": "v1.2.0"},
+      "next_tag": "v1.2.1", "version": "2.0.0", "creates": ["v2.0.0"]
+    },
+    {
+      "name": "auto without v",
+      "module": ".", "config": null, "tags": ["1.2.0"],
+      "rule": {"tag_prefix": "", "v_prefix": false, "create_tag": true, "alias_tags": false, "latest_stable_tag": "1.2.0"},
+      "next_tag": "1.2.1", "version": "2.0.0", "creates": ["2.0.0"]
+    },
+    {
+      "name": "always, after tags without v",
+      "module": ".", "config": "release: {v-prefix: always}\n", "tags": ["1.2.0"],
+      "rule": {"tag_prefix": "", "v_prefix": true, "create_tag": true, "alias_tags": false, "latest_stable_tag": "1.2.0"},
+      "next_tag": "v1.2.1", "version": "2.0.0", "creates": ["v2.0.0"]
+    },
+    {
+      "name": "never, after tags with v",
+      "module": ".", "config": "release: {v-prefix: never}\n", "tags": ["v1.2.0"],
+      "rule": {"tag_prefix": "", "v_prefix": false, "create_tag": true, "alias_tags": false, "latest_stable_tag": "v1.2.0"},
+      "next_tag": "1.2.1", "version": "2.0.0", "creates": ["2.0.0"]
+    },
+    {
+      "name": "only a prerelease with v",
+      "module": ".", "config": null, "tags": ["v1.3.0-rc.1"],
+      "rule": {"tag_prefix": "", "v_prefix": true, "create_tag": true, "alias_tags": false, "latest_stable_tag": null},
+      "next_tag": "v0.1.0", "version": "2.0.0", "creates": ["v2.0.0"]
+    },
+    {
+      "name": "a prerelease does not change the rule of the stable tag",
+      "module": ".", "config": null, "tags": ["1.2.0", "v1.3.0-rc.1"],
+      "rule": {"tag_prefix": "", "v_prefix": false, "create_tag": true, "alias_tags": false, "latest_stable_tag": "1.2.0"},
+      "next_tag": "1.2.1", "version": "2.0.0", "creates": ["2.0.0"]
+    },
+    {
+      "name": "the highest stable tag decides",
+      "module": ".", "config": null, "tags": ["v1.2.0", "1.9.0", "v1.8.0"],
+      "rule": {"tag_prefix": "", "v_prefix": false, "create_tag": true, "alias_tags": false, "latest_stable_tag": "1.9.0"},
+      "next_tag": "1.9.1", "version": "2.0.0", "creates": ["2.0.0"]
+    },
+    {
+      "name": "alias tags always",
+      "module": ".", "config": "release: {v-prefix: never, alias-tags: always}\n", "tags": ["1.2.0"],
+      "rule": {"tag_prefix": "", "v_prefix": false, "create_tag": true, "alias_tags": true, "latest_stable_tag": "1.2.0"},
+      "next_tag": "1.2.1", "version": "2.1.0", "creates": ["2", "2.1", "2.1.0"]
+    },
+    {
+      "name": "alias tags auto, with v1 in the repository",
+      "module": ".", "config": null, "tags": ["v1.2.0", "v1"],
+      "rule": {"tag_prefix": "", "v_prefix": true, "create_tag": true, "alias_tags": true, "latest_stable_tag": "v1.2.0"},
+      "next_tag": "v1.2.1", "version": "1.3.0", "creates": ["v1", "v1.3", "v1.3.0"]
+    },
+    {
+      "name": "alias tags never, with v1 in the repository",
+      "module": ".", "config": "release: {alias-tags: never}\n", "tags": ["v1.2.0", "v1"],
+      "rule": {"tag_prefix": "", "v_prefix": true, "create_tag": true, "alias_tags": false, "latest_stable_tag": "v1.2.0"},
+      "next_tag": "v1.2.1", "version": "2.0.0", "creates": ["v2.0.0"]
+    },
+    {
+      "name": "module web, whose prefix starts the one of web-eu",
+      "module": "web",
+      "config": "modules:\n  - {name: web, changes-dir: web/.changes, tag-prefix: web-}\n  - {name: web-eu, changes-dir: web-eu/.changes, tag-prefix: web-eu-}\n",
+      "tags": ["web-1.3.2", "web-eu-v4.0.0", "web-eu-v4"],
+      "rule": {"tag_prefix": "web-", "v_prefix": false, "create_tag": true, "alias_tags": false, "latest_stable_tag": "web-1.3.2"},
+      "next_tag": "web-1.3.3", "version": "4.0.0", "creates": ["web-4.0.0"]
+    },
+    {
+      "name": "module web-eu beside web",
+      "module": "web-eu",
+      "config": "modules:\n  - {name: web, changes-dir: web/.changes, tag-prefix: web-}\n  - {name: web-eu, changes-dir: web-eu/.changes, tag-prefix: web-eu-, release: {alias-tags: always}}\n",
+      "tags": ["web-1.3.2", "web-eu-v4.0.0"],
+      "rule": {"tag_prefix": "web-eu-", "v_prefix": true, "create_tag": true, "alias_tags": true, "latest_stable_tag": "web-eu-v4.0.0"},
+      "next_tag": "web-eu-v4.0.1", "version": "5.0.0", "creates": ["web-eu-v5", "web-eu-v5.0", "web-eu-v5.0.0"]
+    },
+    {
+      "name": "modules without a config, first release",
+      "module": "apps/web", "config": null, "tags": ["v3.0.0"],
+      "rule": {"tag_prefix": "web-", "v_prefix": false, "create_tag": true, "alias_tags": false, "latest_stable_tag": null},
+      "next_tag": "web-0.1.0", "version": "3.0.0", "creates": ["web-3.0.0"]
+    },
+    {
+      "name": "a prefix with a slash",
+      "module": "pkg", "config": "modules: [{name: pkg, changes-dir: pkg/.changes, tag-prefix: pkg/}]\n", "tags": ["pkg/v0.4.0"],
+      "rule": {"tag_prefix": "pkg/", "v_prefix": true, "create_tag": true, "alias_tags": false, "latest_stable_tag": "pkg/v0.4.0"},
+      "next_tag": "pkg/v0.4.1", "version": "0.5.0", "creates": ["pkg/v0.5.0"]
+    },
+    {
+      "name": "the config forbids release tags",
+      "module": ".", "config": "git: {write: {operations: {create-release-tag: false}}}\n", "tags": ["1.2.0"],
+      "rule": {"tag_prefix": "", "v_prefix": false, "create_tag": false, "alias_tags": false, "latest_stable_tag": "1.2.0"},
+      "next_tag": "1.2.1", "version": "2.0.0", "creates": []
+    },
+    {
+      "name": "the config forbids all writes",
+      "module": ".", "config": "git: {write: {allow: false}}\n", "tags": ["1.2.0"],
+      "rule": {"tag_prefix": "", "v_prefix": false, "create_tag": false, "alias_tags": false, "latest_stable_tag": "1.2.0"},
+      "next_tag": "1.2.1", "version": "2.0.0", "creates": []
+    }
+  ]
+}

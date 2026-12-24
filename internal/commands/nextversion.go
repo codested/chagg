@@ -72,7 +72,7 @@ func nextStableVersion(module changeentry.ModuleConfig, tags []semver.Tag, cl *c
 		}
 	}
 
-	return version, applyVPrefixPolicy(module.Release.VPrefix, tagsHaveVPrefix(tags)), true
+	return version, releaseVPrefix(module, tags, false), true
 }
 
 // tagsHaveVPrefix reports whether the latest stable tag starts with "v"; without
@@ -85,17 +85,17 @@ func tagsHaveVPrefix(tags []semver.Tag) bool {
 	return latest.HasVPrefix
 }
 
-// applyVPrefixPolicy applies the release.v-prefix policy: "always" and
-// "never" force the prefix, "auto" keeps the value from the tag history or
-// the user's input.
-func applyVPrefixPolicy(policy string, withVPrefix bool) bool {
-	switch policy {
+// releaseVPrefix reports whether the version in a release tag starts with "v".
+// The release.v-prefix policies "always" and "never" decide it alone; with
+// "auto" it does when the version was typed with one or the tags have it.
+func releaseVPrefix(module changeentry.ModuleConfig, tags []semver.Tag, typedWithV bool) bool {
+	switch module.Release.VPrefix {
 	case "always":
 		return true
 	case "never":
 		return false
 	default:
-		return withVPrefix
+		return typedWithV || tagsHaveVPrefix(tags)
 	}
 }
 

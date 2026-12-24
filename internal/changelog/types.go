@@ -169,6 +169,33 @@ type ChangeLog struct {
 	Module         changeentry.ModuleConfig
 	InvalidEntries []InvalidEntry
 	Groups         []VersionGroup
+
+	// ReleaseRule is set when the caller wants it in the JSON output.
+	ReleaseRule *ReleaseRule
+}
+
+// ReleaseRule says how `chagg release` names the tag of any version at one
+// commit: TagPrefix, "v" with VPrefix, version. chagg-service creates release
+// tags from it, so it holds results, never settings to interpret.
+type ReleaseRule struct {
+	Commit    string `json:"commit"`
+	TagPrefix string `json:"tag_prefix"`
+	VPrefix   bool   `json:"v_prefix"`
+	// CreateTag is false when the config forbids chagg to create release tags.
+	CreateTag bool `json:"create_tag"`
+	// AliasTags is true when a release also moves its X and X.Y tags.
+	AliasTags bool `json:"alias_tags"`
+	// LatestStableTag is null without a stable release. A newer one can change
+	// VPrefix without a new commit.
+	LatestStableTag *string           `json:"latest_stable_tag"`
+	Config          ReleaseRuleConfig `json:"config"`
+}
+
+// ReleaseRuleConfig is the config file the rule was read from. Without one,
+// Blob is null and Path the name `chagg init` would give it.
+type ReleaseRuleConfig struct {
+	Path string  `json:"path"`
+	Blob *string `json:"blob"`
 }
 
 type InvalidEntry struct {
