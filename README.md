@@ -2,10 +2,10 @@
 
 `chagg` is a release-note workflow for Git repositories.
 
-Instead of writing changelogs at release time, you collect small change entry files in `.changes/`. `chagg` then
-validates them, shows release previews, generates Markdown changelogs, and creates the next release tag.
+Instead of writing changelogs at release time, you write a short note with each change, a small file in `.changes/`
+that the commands call a change entry. `chagg` then validates them, shows release previews, generates Markdown changelogs, and creates the next release tag.
 
-**Full documentation at [chagg.dev/docs](https://chagg.dev/docs)**
+**Full documentation at [chagg.dev/docs](https://chagg.dev/docs)** · [Try it in the browser](https://chagg.dev/demo)
 
 ## Installation
 
@@ -23,7 +23,7 @@ The script compares the download with the release's checksums and installs nothi
 **Pin a specific version:**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/codested/chagg/main/install.sh | sh -s -- --version 0.16.0
+curl -fsSL https://raw.githubusercontent.com/codested/chagg/main/install.sh | sh -s -- --version 0.17.0
 ```
 
 **Custom install directory** (default: `/usr/local/bin`, on Windows `~/bin`):
@@ -146,7 +146,13 @@ Use `-q` / `--quiet` to suppress informational messages in scripts.
 | CI Integration | [chagg.dev/docs/ci-integration](https://chagg.dev/docs/ci-integration) |
 | Several Apps in One Repository | [chagg.dev/docs/multi-module](https://chagg.dev/docs/multi-module) |
 | Command Reference | [chagg.dev/docs/commands](https://chagg.dev/docs/commands) |
-| Web Dashboard | [chagg.dev/docs/web-dashboard](https://chagg.dev/docs/web-dashboard) |
+| Moving to chagg, from Changesets, Changie or a `CHANGELOG.md` | [chagg.dev/docs/migration](https://chagg.dev/docs/migration) |
+| chagg and other changelog tools | [chagg.dev/docs/comparison](https://chagg.dev/docs/comparison) |
+| Web App | [chagg.dev/docs/web-dashboard](https://chagg.dev/docs/web-dashboard) |
+| GitHub App | [chagg.dev/docs/github-app](https://chagg.dev/docs/github-app) |
+| Releasing and Publishing | [chagg.dev/docs/release-requests](https://chagg.dev/docs/release-requests) |
+| Webhooks | [chagg.dev/docs/webhooks](https://chagg.dev/docs/webhooks) |
+| Embedding | [chagg.dev/docs/embedding](https://chagg.dev/docs/embedding) |
 
 ## GitHub Action
 
@@ -157,6 +163,8 @@ The [`chagg-github-actions`](https://github.com/codested/chagg-github-actions) p
 - **Tag** — tags the commit someone released with the **Release** button in chagg
 - **Deploy** — tells chagg that a version is deployed
 - **Sync** — uploads the full changelog history to chagg
+
+With the [chagg GitHub App](https://chagg.dev/docs/github-app) the uploads need no API key: set `github_app: true`.
 
 ## Community
 

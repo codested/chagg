@@ -18,7 +18,7 @@ func AddCommand() *cli.Command {
 	return &cli.Command{
 		Name:      "add",
 		Aliases:   []string{"a"},
-		Usage:     "Create a new change entry",
+		Usage:     "Write a note for the next release (a change entry)",
 		ArgsUsage: "<unique-slug>",
 		Description: "Creates a new change entry file under .changes/.\n\n" +
 			"The required <unique-slug> argument is a short, descriptive identifier for this\n" +
