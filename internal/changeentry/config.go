@@ -393,6 +393,12 @@ func pickModuleError(repoRoot, changesDir string, dirs []string, configured []Ra
 			name = "root module"
 		}
 		fmt.Fprintf(&b, "\n  %s: %s", name, rel(filepath.Dir(dir)))
+		if _, err := os.Stat(dir); os.IsNotExist(err) {
+			fmt.Fprintf(&b, " (create the folder %s first)", rel(dir))
+		}
+	}
+	if len(configured) == 0 {
+		b.WriteString("\nTo start another module, create a .changes folder in its directory first.")
 	}
 	return NewValidationError("", b.String())
 }

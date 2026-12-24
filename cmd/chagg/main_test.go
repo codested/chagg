@@ -430,6 +430,25 @@ func TestRootOfSeveralModules(t *testing.T) {
 	r.expect(runChagg(t, filepath.Join(r.dir, "api"), nil, "log"), 0, "fix__b")
 }
 
+// In the directory of a module that has no notes yet, chagg says what is missing.
+func TestModuleWithoutAChangesFolder(t *testing.T) {
+	r := newRepo(t)
+	r.write("web/.changes/fix__a.md", "a\n")
+	r.write("ios/README.md", "ios\n")
+	add := func() result { return runChagg(t, filepath.Join(r.dir, "ios"), nil, "add", "fix__x", "--no-prompt") }
+	r.expect(add(), 2, "create a .changes folder in its directory first")
+	r.write(".chagg.yaml", "modules:\n  - {name: web, changes-dir: web/.changes}\n  - {name: ios, changes-dir: ios/.changes}\n")
+	got := add()
+	r.expect(got, 2, "\n  ios: ios (create the folder ios/.changes first)")
+	if strings.Contains(got.stderr, "web/.changes") {
+		t.Errorf("web has its folder: %s", got.stderr)
+	}
+	if err := os.Mkdir(filepath.Join(r.dir, "ios", ".changes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.expect(add(), 0, "")
+}
+
 // ── exit codes and output ────────────────────────────────────────────────────
 
 func TestExitCodes(t *testing.T) {

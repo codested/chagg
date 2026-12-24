@@ -112,6 +112,12 @@
       "module": ".", "config": "git: {write: {allow: false}}\n", "tags": ["1.2.0"],
       "rule": {"tag_prefix": "", "v_prefix": false, "create_tag": false, "alias_tags": false, "latest_stable_tag": "1.2.0"},
       "next_tag": "1.2.1", "version": "2.0.0", "creates": []
+    },
+    {
+      "name": "tags with build metadata",
+      "module": ".", "config": null, "tags": ["v1.2.4+7", "v1.2.5+7"],
+      "rule": {"tag_prefix": "", "v_prefix": true, "create_tag": true, "alias_tags": false, "latest_stable_tag": "v1.2.5+7"},
+      "next_tag": "v1.2.6", "version": "1.3.0", "creates": ["v1.3.0"]
     }
   ]
 }
